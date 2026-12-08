@@ -1,0 +1,64 @@
+name: Build Ledgerbook for iPhone
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      EXPO_PUBLIC_API_URL: https://jateen-ledgerbook.netlify.app
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Generate the iOS project
+        run: |
+          npm ci
+          npx expo prebuild --platform ios --no-install
+
+      - name: Install iOS dependencies
+        working-directory: ios
+        run: pod install
+
+      - name: Build and package the iPhone app
+        shell: bash
+        run: |
+          shopt -s nullglob
+          workspaces=(ios/*.xcworkspace)
+          test "${#workspaces[@]}" -eq 1
+          workspace="${workspaces[0]}"
+          scheme="$(basename "$workspace" .xcworkspace)"
+          archive="$RUNNER_TEMP/Ledgerbook.xcarchive"
+
+          xcodebuild archive \
+            -workspace "$workspace" \
+            -scheme "$scheme" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$archive" \
+            CODE_SIGNING_ALLOWED=NO
+
+          apps=("$archive"/Products/Applications/*.app)
+          test "${#apps[@]}" -eq 1
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "${apps[0]}" "$RUNNER_TEMP/ipa/Payload/$(basename "${apps[0]}")"
+          ditto -c -k --keepParent "$RUNNER_TEMP/ipa/Payload" Ledgerbook.ipa
+
+      - name: Upload Ledgerbook.ipa
+        uses: actions/upload-artifact@v6
+        with:
+          name: Ledgerbook-iPhone
+          path: Ledgerbook.ipa
+          if-no-files-found: error
+          retention-days: 7
