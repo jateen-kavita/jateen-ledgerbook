@@ -84,7 +84,7 @@ export function Chip({label,selected,onPress,icon:Icon,color}:{label:string;sele
     {Icon&&<Icon size={14} color={selected?accent:c.muted}/>}<T size={12} style={selected?{color:accent}:undefined} tone="muted" weight="medium">{label}</T>
   </Pressable>;
 }
-export function FullScreen({children,onClose,header,footer}:{children:React.ReactNode;onClose:()=>void;header?:React.ReactNode;footer?:React.ReactNode}) {
+export function FullScreen({children,onClose,header,footer,scrollEnabled=true}:{children:React.ReactNode;onClose:()=>void;header?:React.ReactNode;footer?:React.ReactNode;scrollEnabled?:boolean}) {
   const c=useTheme();
   const covered=useContext(LedgerCovered);
   const inset=useSafeAreaInsets();
@@ -92,7 +92,7 @@ export function FullScreen({children,onClose,header,footer}:{children:React.Reac
     <SafeAreaView edges={['top','left','right']} style={{flex:1,backgroundColor:c.bg}}>
       <View style={{flex:1}} accessibilityElementsHidden={covered} importantForAccessibility={covered?'no-hide-descendants':'auto'}>
         {header&&<View style={{width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingVertical:8}}>{header}</View>}
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingTop:8,paddingBottom:inset.bottom+(footer?75:16),gap:8}}>{children}</ScrollView>
+        <ScrollView scrollEnabled={scrollEnabled} keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingTop:8,paddingBottom:inset.bottom+(footer?75:16),gap:8}}>{children}</ScrollView>
         {footer}
       </View>
       {covered&&<View style={[StyleSheet.absoluteFill,{backgroundColor:c.bg,alignItems:'center',justifyContent:'center',gap:12}]}>

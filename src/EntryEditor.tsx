@@ -1,35 +1,16 @@
 import React,{useRef,useState} from 'react';
-import {PanResponder,Platform,Pressable,ScrollView,TextInput,View} from 'react-native';
+import {Platform,Pressable,ScrollView,Text,TextInput,View,type TextStyle} from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
-import {ArrowRight,CalendarDays,Check,ChevronDown,Delete,X} from 'lucide-react-native';
+import {CalendarDays,ChevronDown,Delete,X} from 'lucide-react-native';
 import {dateLabel,inr,kinds,parsePaise,today,validDate,type Entry,type EntryInput,type Kind,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {Button,Chip,DateField,Field,FullScreen,IconButton,Label,Notice,Segments,T,categoryIcons,dark,font,paymentColor,s,useTheme} from './ui';
+import {SlideToSave} from './SlideToSave';
 
 const keys=['1','2','3','4','5','6','7','8','9','.','0','⌫'];
 export function keypadFeedback(){
   if(Platform.OS!=='web')void Haptics.selectionAsync().catch(()=>{});
-}
-function Slide({amount,save,disabled}:{amount:number|null;save:()=>void;disabled:boolean}) {
-  const c=useTheme();
-  const [width,setWidth]=useState(0);
-  const [move,setMove]=useState(0);
-  const movable=Math.max(1,width-54);
-  const pan=PanResponder.create({
-    onStartShouldSetPanResponder:()=>!disabled,
-    onMoveShouldSetPanResponder:(_,g)=>!disabled&&Math.abs(g.dx)>5,
-    onPanResponderMove:(_,g)=>setMove(Math.min(movable,Math.max(0,g.dx))),
-    onPanResponderRelease:(_,g)=>{setMove(0);if(g.dx>=movable*.72)save();},
-    onPanResponderTerminate:()=>setMove(0),
-  });
-  return <View onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={[s.row,{height:56,borderRadius:29,backgroundColor:c.surface,borderWidth:1,borderColor:c.coral+'65',overflow:'hidden',justifyContent:'center'}]}>
-    <View style={{position:'absolute',left:0,top:0,bottom:0,width:move+26,backgroundColor:c.coral+'45'}}/>
-    <T size={13} tone="accent" weight="bold">{amount&&amount>0?`Slide to save ${inr(amount)}`:'Slide to save'}</T>
-    <View {...pan.panHandlers} accessible={false} style={{position:'absolute',left:4+move,top:4,width:46,height:46,borderRadius:24,backgroundColor:dark.coral,alignItems:'center',justifyContent:'center'}}>
-      <ArrowRight size={20} color={c.ink}/>
-    </View>
-  </View>;
 }
 export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,onSaved,onStale}:{ledger:Ledger;client:LedgerClient;entry?:Entry;initial?:Kind;source?:string;onClose:()=>void;onSaved:(row:Entry,updated:boolean)=>void;onStale:(id:string)=>void}) {
   const c=useTheme();
@@ -53,6 +34,8 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
   const [showRefunds,setShowRefunds]=useState(false);
   const [showDetails,setShowDetails]=useState(!!entry);
   const [showDate,setShowDate]=useState(false);
+  const [slideDragging,setSlideDragging]=useState(false);
+  const [amountWidth,setAmountWidth]=useState(290);
   const pending=useRef<{requestId:string;input:EntryInput}|null>(null);
   const sending=useRef(false);
   const selectedMethod=ledger.methods.find(x=>x.id===method);
@@ -63,7 +46,7 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
   const activeCategories=ledger.categories.filter(x=>(!x.archived||x.id===entry?.categoryId)&&x.kind===(kind==='credit'?'credit':'debit'));
   const merchants=Array.from(new Set(ledger.entries.filter(x=>x.categoryId===category&&x.merchant&&x.merchant!==merchant&&x.merchant.toLowerCase().includes(merchant.toLowerCase())).map(x=>x.merchant))).slice(0,4);
   const linked=ledger.entries.find(x=>x.id===refund);
-  const editLocked=uncertain||saving||stale;
+  const editLocked=uncertain||saving||stale||slideDragging;
   const setType=(type:Kind)=>{if(editLocked)return;setKind(type);setCategory(defaultCategory(type));setRefund('');setError('');};
   const key=(digit:string)=>{
     if(editLocked)return;
@@ -106,7 +89,7 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
       }
     } finally {sending.current=false;setSaving(false);}
   }
-  const close=()=>{if(!sending.current&&!uncertain)onClose();};
+  const close=()=>{if(!sending.current&&!uncertain&&!slideDragging)onClose();};
   const selectableKind=kind==='refund'?'credit':kind==='settlement'?'debit':kind;
   const header=<View style={[s.row,{gap:6}]}>
     <IconButton icon={X} label={entry?'Close edit transaction':'Close quick entry'} onPress={close}/>
@@ -114,16 +97,21 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
       value={selectableKind} onChange={setType} rounded/>
     <IconButton icon={CalendarDays} label={`Transaction date, ${dateLabel(date,true)}`} onPress={()=>{if(!editLocked)setShowDate(!showDate);}}/>
   </View>;
-  return <FullScreen onClose={close} header={header}>
+  const amountStyle:TextStyle={width:'100%',color:value?c.text:c.dim,fontFamily:font.display,
+    fontVariant:['tabular-nums'],textAlign:'center',
+    fontSize:Math.min(48,Math.floor(amountWidth/((Math.max(1,value.length)+1.5)*.72)))};
+  return <FullScreen onClose={close} header={header} scrollEnabled={!slideDragging}>
     {showDate&&<DateField label="Transaction date" value={date} onChange={next=>{if(!editLocked)setDate(next);}} onDismiss={()=>setShowDate(false)}/>}
     <View style={{gap:8,alignItems:'center',paddingBottom:4}}>
-        <View style={{alignItems:'center',gap:4,paddingVertical:6}}>
-          <View style={[s.row,{justifyContent:'center',gap:3}]}><T size={24} weight="display" tone="muted">₹</T>
-            <TextInput accessibilityLabel="Amount" editable={!editLocked} keyboardType="decimal-pad" showSoftInputOnFocus={Platform.OS==='web'} value={value}
-              placeholder="0" placeholderTextColor={c.dim} selectTextOnFocus onChangeText={next=>{if(/^\d{0,9}(\.\d{0,2})?$/.test(next))setValue(next.startsWith('.')?'0'+next:next);}}
-              style={{color:c.text,fontFamily:font.display,fontSize:48,minWidth:39,maxWidth:'83%',width:Math.max(39,value.length*29),paddingVertical:1}}/>
-          </View>
-        </View>
+      <View onLayout={event=>setAmountWidth(event.nativeEvent.layout.width)} style={{width:'100%',minHeight:74,justifyContent:'center',paddingVertical:4}}>
+        {Platform.OS==='web'?
+          <TextInput accessibilityLabel="Amount" editable={!editLocked} inputMode="decimal" value={value?`₹${value}`:''}
+            placeholder="₹0" placeholderTextColor={c.dim} selectTextOnFocus onChangeText={input=>{
+              const next=input.replace(/^₹/,'');
+              if(/^\d{0,9}(\.\d{0,2})?$/.test(next))setValue(next.startsWith('.')?'0'+next:next);
+            }} style={amountStyle}/>:
+          <Text accessibilityLabel={`Amount, ₹${value||'0'}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.5} style={amountStyle}>₹{value||'0'}</Text>}
+      </View>
       <TextInput accessibilityLabel="Merchant or subcategory" value={merchant} editable={!editLocked} onChangeText={setMerchant} maxLength={100}
         placeholder="Merchant or subcategory" placeholderTextColor={c.muted} style={{width:'84%',maxWidth:290,minHeight:38,textAlign:'center',paddingHorizontal:12,borderRadius:20,
         borderWidth:1,borderColor:c.border,backgroundColor:c.surface,color:c.text,fontFamily:font.regular,fontSize:13}}/>
@@ -171,12 +159,10 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
             {k==='⌫'?<Delete size={18} color={c.muted}/>:<T size={17} weight="mono">{k}</T>}
           </Pressable>)}
         </View>
-      {!entry&&!uncertain&&<Slide amount={amount} save={save} disabled={editLocked}/>}
       {error&&<Notice>{error}</Notice>}
       {stale&&<Button onPress={()=>onStale(entry!.id)}>Reload transaction</Button>}
-      <Button kind={entry||uncertain?'primary':'ghost'} style={{minHeight:38,borderRadius:24}} disabled={saving||stale} icon={Check} onPress={save}>
-        {saving?'Saving…':uncertain?'Retry save':entry?'Save changes':'Save transaction'}
-      </Button>
+      <SlideToSave amount={amount} kind={kind} disabled={!amount||saving||stale} busy={saving} retry={uncertain} editing={!!entry}
+        onDrag={setSlideDragging} onSave={save}/>
     </View>
   </FullScreen>;
 }
