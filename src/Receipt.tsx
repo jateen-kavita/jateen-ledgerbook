@@ -1,14 +1,16 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Image,Platform,View} from 'react-native';
+import {Image,Platform,Pressable,StyleSheet,View} from 'react-native';
+import {LinearGradient} from 'expo-linear-gradient';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import {captureRef} from 'react-native-view-shot';
-import {Check,Download,Edit3,ReceiptText,Share2,Trash2} from 'lucide-react-native';
+import {ArrowLeft,BadgeCheck,CalendarDays,CreditCard,Download,Edit3,House,Landmark,ReceiptText,Share2,StickyNote,Tags,Trash2} from 'lucide-react-native';
 import {dateLabel,kinds,signedAmount,type Entry,type Filters,type Ledger} from '../shared/ledger';
 import {errorText,LedgerClient} from './client';
-import {Busy,Button,Card,Label,Notice,Sheet,T,s,useTheme} from './ui';
+import {Busy,Button,Card,FullScreen,IconButton,IconTile,Label,Notice,T,categoryIcons,paymentColor,s,useTheme} from './ui';
 
 const banner=require('../assets/receipt-banner.png');
+const seal=require('../assets/rupee.png');
 function download(blob:Blob,name:string) {
   const url=URL.createObjectURL(blob);
   const link=document.createElement('a');
@@ -62,6 +64,61 @@ async function webImage(row:Entry,pairs:[string,string][]) {
   });
   return new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Could not create the receipt image.')),'image/png'));
 }
+function ReceiptArtwork({title,row,close}:{title:string;row:Entry;close?:()=>void}) {
+  const c=useTheme();
+  return <>
+    <View style={{height:208,borderRadius:17,overflow:'hidden',borderWidth:1,borderColor:c.teal+'50',backgroundColor:c.surface}}>
+      <Image source={banner} accessible={false} resizeMode="cover" style={{width:'100%',height:'100%'}}/>
+      <LinearGradient colors={['#11131500','#11131535','#111315F0']} locations={[0,.48,1]} style={StyleSheet.absoluteFill}/>
+      {close&&<View style={{position:'absolute',top:8,left:8}}><IconButton label="Back to ledger" icon={ArrowLeft} onPress={close}/></View>}
+      <View style={[s.between,{position:'absolute',left:13,right:13,bottom:11}]}>
+        <View style={[s.row,{gap:5,paddingHorizontal:9,paddingVertical:4,borderRadius:50,borderWidth:1,borderColor:'#6FD7D277',backgroundColor:'#111315E5'}]}>
+          <BadgeCheck size={15} color="#6FD7D2"/><T size={12} weight="medium" style={{color:'#6FD7D2'}}>Recorded</T>
+        </View>
+        <T size={12} weight="mono" style={{color:'#E4E0DA'}}>{dateLabel(row.date,true)}</T>
+      </View>
+    </View>
+    <T size={30} weight="display" style={{textAlign:'center',letterSpacing:-.7,paddingVertical:3}}>{title}</T>
+  </>;
+}
+function ReceiptDetails({row,ledger,privateFields}:{row:Entry;ledger:Ledger;privateFields:boolean}) {
+  const c=useTheme();
+  const pairs=Object.fromEntries(details(row,ledger,privateFields));
+  const account=row.destinationId?`${pairs['From bank']} → ${pairs['To bank']}`:pairs['Bank account'];
+  const metadata=[
+    {label:'Paid via',value:pairs['Payment method'],icon:CreditCard,color:pairs['Payment method']?paymentColor(pairs['Payment method'],c):c.accent},
+    {label:'Category',value:pairs.Category,icon:categoryIcons[pairs.Category]??Tags,color:c.teal},
+    {label:'Account',value:account,icon:Landmark,color:c.accent},
+    {label:'Transaction date',value:pairs.Date,icon:CalendarDays,color:c.accent},
+  ];
+  return <>
+    <Card style={{borderRadius:15,borderColor:c.accent+'65',padding:12}}>
+      <View style={[s.row,{gap:12}]}>
+        <Image source={seal} accessible={false} resizeMode="cover" style={{width:76,height:76,borderRadius:12,borderWidth:1,borderColor:c.accent+'55'}}/>
+        <View style={{flex:1,gap:2}}>
+          <Label>{kinds[row.kind]} entry</Label>
+          <T size={32} weight="display" tone={row.kind==='credit'||row.kind==='refund'?'teal':row.kind==='transfer'?'text':'coral'}>{signedAmount(row)}</T>
+          <T size={18} weight="medium" lines={2}>{row.merchant||pairs.Category||kinds[row.kind]}</T>
+        </View>
+      </View>
+    </Card>
+    <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+      {metadata.map(({label,value,icon,color})=><Card key={label} style={{width:'48.4%',flexGrow:1,padding:9}}>
+        <View style={[s.row,{gap:7,minHeight:47}]}>
+          <IconTile icon={icon} color={color} size={33}/>
+          <View style={{flex:1,gap:2}}><T size={11} tone="muted">{label}</T><T size={13} weight="medium" style={{color}}>{value??'—'}</T></View>
+        </View>
+      </Card>)}
+    </View>
+    {privateFields&&row.note&&<Card style={{padding:9}}><View style={s.row}>
+      <IconTile icon={StickyNote} color={c.accent}/><View style={{flex:1,gap:2}}><T size={11} tone="muted">Notes</T><T size={13}>{row.note}</T></View>
+    </View></Card>}
+    <View style={[s.between,{flexWrap:'wrap',paddingHorizontal:3,paddingVertical:3}]}>
+      <T size={10} tone="muted" weight="mono">Ref {row.reference}</T>
+      {!!pairs['Original expense']&&<T size={10} tone="muted" weight="mono">Original {pairs['Original expense']}</T>}
+    </View>
+  </>;
+}
 export function Saved({row,ledger,onHome,onReceipt}:{row:Entry;ledger:Ledger;onHome:()=>void;onReceipt:()=>void}){
   const c=useTheme();
   const [time,setTime]=useState(10);
@@ -75,29 +132,27 @@ export function Saved({row,ledger,onHome,onReceipt}:{row:Entry;ledger:Ledger;onH
     },250);
     return ()=>clearInterval(timer);
   },[row.id]);
-  return <Sheet title="Entry saved" onClose={onHome}>
-    <View style={{alignItems:'center',gap:8}}>
-      <Image accessible={false} source={require('../assets/rupee.png')} style={{width:62,height:62,borderRadius:31}}/>
-      <T size={27} weight="display">All logged, Jateen!</T>
-      <T tone="muted" size={13}>Your transaction is in the ledger.</T>
+  return <FullScreen onClose={onHome}>
+    <ReceiptArtwork row={row} title="All logged, Jateen!"/>
+    <ReceiptDetails row={row} ledger={ledger} privateFields/>
+    <View style={{gap:9,paddingTop:7,marginTop:'auto'}}>
+      <View style={[s.row,{justifyContent:'center'}]}>
+        <View style={{width:37,height:37,alignItems:'center',justifyContent:'center',borderRadius:20,borderWidth:1,borderColor:c.teal+'70',backgroundColor:c.teal+'24'}}>
+          <T size={12} weight="mono" tone="teal">{time}s</T>
+        </View><T size={13} tone="muted">Heading home automatically</T>
+      </View>
+      <Button kind="primary" icon={House} onPress={onHome} style={{minHeight:47,borderRadius:28,backgroundColor:'#FFB4AB'}}>Go to Home</Button>
+      <Button kind="ghost" onPress={onReceipt} style={{minHeight:32,paddingVertical:5}}>View receipt</Button>
     </View>
-    <Image accessible={false} source={banner} resizeMode="cover" style={{width:'100%',height:128,borderRadius:12}}/>
-    <Card style={{gap:10,padding:15}}>
-      <T size={28} tone={row.kind==='credit'||row.kind==='refund'?'teal':'accent'} weight="display">{signedAmount(row)}</T>
-      {details(row,ledger).filter(([label])=>['Reference','Date','Category','Payment method','Bank account','From bank','To bank'].includes(label)).map(([label,value])=><View style={s.between} key={label}><T size={12} tone="muted">{label}</T><T size={12} weight="bold">{value}</T></View>)}
-    </Card>
-    <Button kind="primary" icon={Check} onPress={onHome}>Go to Home</Button>
-    <View style={s.between}><T size={11} tone="muted">Returning in {time}s</T><Button kind="ghost" onPress={onReceipt}>View receipt</Button></View>
-    <View style={{height:3,backgroundColor:c.raised,borderRadius:4}}><View style={{width:`${time*10}%`,height:3,backgroundColor:c.copper,borderRadius:4}}/></View>
-  </Sheet>;
+  </FullScreen>;
 }
-export function Receipt({id,client,ledger,onClose,onEdit,onDelete,actions=false}:{id:string;client:LedgerClient;ledger:Ledger;onClose:()=>void;onEdit:(entry:Entry)=>void;onDelete:()=>void;actions?:boolean}) {
+export function Receipt({id,client,ledger,onClose,onEdit,onDelete,navigation,actions=false}:{id:string;client:LedgerClient;ledger:Ledger;onClose:()=>void;onEdit:(entry:Entry)=>void;onDelete:()=>void;navigation?:React.ReactNode;actions?:boolean}) {
   const c=useTheme();
   const [entry,setEntry]=useState<Entry|null>(null);
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
   const [sharing,setSharing]=useState(false);
-  const [sharePreview,setSharePreview]=useState(false);
+  const [sharePreview,setSharePreview]=useState<'share'|'download'|null>(null);
   const [deleting,setDeleting]=useState(false);
   const [confirm,setConfirm]=useState(false);
   const [generation,reload]=useState(0);
@@ -142,36 +197,44 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,actions=false}
       setSharing(false);
     }
   }
-  return <Sheet title={sharePreview?'Receipt share preview':'Transaction receipt'} onClose={sharePreview?()=>setSharePreview(false):onClose}>
+  const management=entry&&(confirm?<View style={{gap:8}}>
+    <T tone="muted">Delete this transaction and update the affected balances?</T>
+    <View style={s.wrap}>
+      <Button kind="danger" disabled={deleting} onPress={()=>void remove()}>{deleting?'Deleting…':'Delete transaction'}</Button>
+      <Button disabled={deleting} onPress={()=>setConfirm(false)}>Cancel</Button>
+    </View>
+  </View>:<View style={s.wrap}>
+    <Button icon={Edit3} onPress={()=>onEdit(entry)}>Edit</Button>
+    <Button icon={Trash2} kind="danger" onPress={()=>setConfirm(true)}>Delete</Button>
+  </View>);
+  return <FullScreen onClose={sharePreview?()=>setSharePreview(null):onClose}
+    header={(!entry||sharePreview)?<View style={s.row}><IconButton label="Back" icon={ArrowLeft} onPress={()=>sharePreview?setSharePreview(null):onClose()}/>
+      <T weight="display" size={21}>{sharePreview?'Receipt share preview':'Transaction receipt'}</T></View>:undefined}
+    footer={!sharePreview?navigation:undefined}>
     {loading&&<Busy/>}
     {error&&<Notice onRetry={!entry?()=>reload(generation+1):undefined}>{error}</Notice>}
     {entry&&<>
-      <View ref={exportCard} collapsable={false} style={{backgroundColor:c.surface,borderWidth:1,borderColor:c.border,borderRadius:14,overflow:'hidden'}}>
-        <Image source={banner} accessible={false} resizeMode="cover" style={{width:'100%',height:124}}/>
-        <View style={{gap:12,padding:17}}>
-          <View style={{gap:5}}><Label tone="accent">{sharePreview?'Jateen’s Ledgerbook':kinds[entry.kind]}</Label>
-            <T size={32} weight="display" tone={entry.kind==='credit'||entry.kind==='refund'?'teal':entry.kind==='transfer'?'text':'coral'}>{signedAmount(entry)}</T>
-          </View>
-          {details(entry,ledger,!sharePreview).map(([label,value])=><View key={label} style={[s.between,{alignItems:'flex-start',paddingTop:8,borderTopWidth:1,borderTopColor:c.border}]}>
-            <T size={12} tone="muted">{label}</T><T size={13} weight="medium" style={{textAlign:'right',flex:1}}>{value}</T>
-          </View>)}
-        </View>
+      {!!actions&&!sharePreview&&management}
+      {!sharePreview&&<ReceiptArtwork title="Transaction receipt" row={entry} close={onClose}/>}
+      <View ref={exportCard} collapsable={false} style={{backgroundColor:c.bg,gap:8,padding:sharePreview?8:0}}>
+        {sharePreview&&<ReceiptArtwork title="Transaction receipt" row={entry}/>}
+        <ReceiptDetails row={entry} ledger={ledger} privateFields={!sharePreview}/>
       </View>
-      {sharePreview?<><T size={12} tone="muted">Notes and account suffixes are hidden.</T><View style={s.wrap}>
-        <Button icon={Share2} disabled={sharing} kind="primary" onPress={()=>void share(false)}>{sharing?'Preparing…':'Share image'}</Button>
-        <Button icon={Download} disabled={sharing} onPress={()=>void share(true)}>Download image</Button>
-        <Button onPress={()=>setSharePreview(false)}>Back to receipt</Button>
-      </View></>:<>
-        {!confirm&&<View style={s.wrap}>
-          <Button icon={Share2} onPress={()=>setSharePreview(true)} kind="primary">Share or download</Button>
-          <Button icon={Edit3} onPress={()=>onEdit(entry)}>Edit</Button>
-          <Button icon={Trash2} kind="danger" onPress={()=>setConfirm(true)}>Delete</Button>
-        </View>}
-        {confirm&&<><T tone="muted">Delete this transaction and update the affected balances?</T><View style={s.wrap}>
-          <Button kind="danger" disabled={deleting} onPress={()=>void remove()}>{deleting?'Deleting…':'Delete transaction'}</Button>
-          <Button disabled={deleting} onPress={()=>setConfirm(false)}>Cancel</Button>
+      {sharePreview?<><T size={12} tone="muted">Notes and account suffixes are hidden.</T>
+        <Button icon={sharePreview==='share'?Share2:Download} disabled={sharing} kind="primary" onPress={()=>void share(sharePreview==='download')}>
+          {sharing?'Preparing…':sharePreview==='share'?'Share image':'Download image'}
+        </Button>
+      </>:<>
+        {!confirm&&<><View style={{flexDirection:'row',gap:8}}>
+          {([{label:'Share',key:'share',icon:Share2,color:c.accent},{label:'Download',key:'download',icon:Download,color:c.teal}] as const).map(action=><Pressable
+            accessibilityRole="button" key={action.key} onPress={()=>setSharePreview(action.key)}
+            style={[s.row,{flex:1,gap:7,padding:9,minHeight:67,borderWidth:1,borderRadius:13,borderColor:action.color+'70',backgroundColor:action.color+'20'}]}>
+            <IconTile icon={action.icon} color={action.color} size={34}/>
+            <View style={{flex:1}}><T size={15} weight="bold" style={{color:action.color}}>{action.label}</T><T size={11} tone="muted">Receipt image</T></View>
+          </Pressable>)}
         </View></>}
+        {!actions&&management}
       </>}
     </>}
-  </Sheet>;
+  </FullScreen>;
 }

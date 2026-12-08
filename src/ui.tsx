@@ -2,7 +2,9 @@ import React,{createContext,useContext,useState} from 'react';
 import type {StyleProp} from 'react-native';
 import {ActivityIndicator,Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions,type TextStyle,type ViewStyle} from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import {ArrowDownLeft,ArrowUpRight,ArrowLeftRight,CalendarDays,ChevronRight,CircleDollarSign,CreditCard,Fuel,HeartPulse,Plane,ShoppingBag,ShoppingBasket,Utensils,X,Zap} from 'lucide-react-native';
+import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
+import {LinearGradient} from 'expo-linear-gradient';
+import {ArrowDownLeft,ArrowUpRight,ArrowLeftRight,CalendarDays,ChevronRight,CircleDollarSign,CreditCard,Fuel,HeartPulse,Plane,ShieldCheck,ShoppingBag,ShoppingBasket,Utensils,X,Zap} from 'lucide-react-native';
 import {dateLabel,today,validDate,type Entry} from '../shared/ledger';
 
 export const dark={bg:'#111315',side:'#151719',surface:'#191C20',raised:'#21252B',border:'#2B3037',edge:'#373B43',
@@ -10,6 +12,7 @@ export const dark={bg:'#111315',side:'#151719',surface:'#191C20',raised:'#21252B
 export const light={bg:'#F5F3F0',side:'#F0EDE8',surface:'#FFFEFC',raised:'#F1EFED',border:'#E2DCD5',edge:'#CFC7BE',
   text:'#211C18',muted:'#615B55',dim:'#6C655E',accent:'#8F4224',copper:'#DF9473',teal:'#006E69',coral:'#9D352D',ink:'#25140D'};
 export const Theme=createContext(dark);
+export const LedgerCovered=createContext(false);
 export const useTheme=()=>useContext(Theme);
 export const useWide=()=>useWindowDimensions().width>=960;
 export const useMedium=()=>useWindowDimensions().width>=710;
@@ -20,9 +23,44 @@ export function T({children,size=14,tone='text',weight='regular',style,lines}:{c
   return <Text numberOfLines={lines} style={[{color:theme[tone],fontSize:size,fontFamily:font[weight],lineHeight:Math.ceil(size*1.25)},style]}>{children}</Text>;
 }
 export const Label=({children,tone='muted'}:{children:React.ReactNode;tone?:Tone})=><T tone={tone} size={11} weight="bold" style={{letterSpacing:1.45,textTransform:'uppercase'}}>{children}</T>;
+export function PageHeading({title,action}:{title:string;action?:React.ReactNode}) {
+  return <View style={s.between}>
+    <View style={{gap:2,flex:1}}><Label>Jateen’s Ledgerbook</Label><T size={24} weight="display" style={{letterSpacing:-.4}}>{title}</T></View>
+    {action}
+  </View>;
+}
 export function Card({children,style}:{children:React.ReactNode;style?:ViewStyle}) {
   const c=useTheme();
-  return <View style={[{backgroundColor:c.surface,borderColor:c.border,borderWidth:1,borderRadius:16},style]}>{children}</View>;
+  return <View style={[{backgroundColor:c.surface,borderColor:c.border,borderWidth:1,borderRadius:12},style]}>{children}</View>;
+}
+export function IconTile({icon:Icon,color,size=36}:{icon:typeof X;color:string;size?:number}) {
+  const c=useTheme();
+  return <LinearGradient colors={c===dark?['#373C44',c.raised,'#181A1E']:[c.surface,c.raised,c.border]}
+    start={{x:0,y:0}} end={{x:1,y:1}}
+    style={{width:size,height:size,borderRadius:size>=50?16:9,borderWidth:1,borderColor:c.edge,alignItems:'center',justifyContent:'center'}}>
+    <Icon size={Math.round(size*.5)} color={color} strokeWidth={1.8}/>
+  </LinearGradient>;
+}
+export function Segments<K extends string>({items,value,onChange,rounded=false}:{items:ReadonlyArray<{key:K;label:string;color?:string}>;value:K;onChange:(key:K)=>void;rounded?:boolean}) {
+  const c=useTheme();
+  const radius=rounded?50:8;
+  return <View accessibilityRole="tablist" style={{flex:1,flexDirection:'row',gap:4,padding:4,borderRadius:radius,borderWidth:1,borderColor:c.border,backgroundColor:c.raised}}>
+    {items.map(item=><Pressable key={item.key} accessibilityRole="tab" accessibilityState={{selected:item.key===value}} onPress={()=>onChange(item.key)}
+      style={{flex:1,minHeight:34,borderRadius:radius,alignItems:'center',justifyContent:'center',paddingHorizontal:3,backgroundColor:item.key===value?(item.color??c.edge):'transparent'}}>
+      <T size={12} weight="medium" tone={item.key===value?(item.color?'ink':'text'):'muted'} style={{textAlign:'center'}}>{item.label}</T>
+    </Pressable>)}
+  </View>;
+}
+export function paymentColor(name:string,theme:typeof dark) {
+  const palette=theme===dark?['#A78BFA','#FBBF24','#38BDF8',theme.teal]:['#6A43A8','#835700','#126683',theme.teal];
+  const index=['upi','onecard','hdfc cc','cash'].indexOf(name.trim().toLowerCase());
+  return palette[index]??theme.accent;
+}
+export function PaymentTag({name}:{name:string}) {
+  const color=paymentColor(name,useTheme());
+  return <View style={{alignSelf:'flex-end',maxWidth:'100%',paddingHorizontal:7,paddingVertical:2,borderRadius:20,borderWidth:1,borderColor:color+'44',backgroundColor:color+'16'}}>
+    <T weight="medium" size={10} lines={1} style={{color}}>{name}</T>
+  </View>;
 }
 export function Button({children,onPress,kind='secondary',disabled=false,icon:Icon,style}:{children:React.ReactNode;onPress:()=>void;kind?:'primary'|'secondary'|'ghost'|'danger';disabled?:boolean;icon?:typeof X;style?:ViewStyle}) {
   const c=useTheme();
@@ -39,11 +77,29 @@ export function IconButton({icon:Icon,label,onPress,quiet=false}:{icon:typeof X;
     <Icon size={17} color={c.muted} strokeWidth={1.7}/>
   </Pressable>;
 }
-export function Chip({label,selected,onPress,icon:Icon}:{label:string;selected?:boolean;onPress:()=>void;icon?:typeof X}) {
+export function Chip({label,selected,onPress,icon:Icon,color}:{label:string;selected?:boolean;onPress:()=>void;icon?:typeof X;color?:string}) {
   const c=useTheme();
-  return <Pressable accessibilityRole="button" accessibilityState={{selected:!!selected}} onPress={onPress} style={({pressed,hovered}: {pressed:boolean;hovered?:boolean})=>[s.chip,{opacity:pressed?.7:1,borderColor:selected?c.copper:c.border,backgroundColor:selected?c.copper+'20':hovered?c.raised:c.surface}]}>
-    {Icon&&<Icon size={14} color={selected?c.accent:c.muted}/>}<T size={12} tone={selected?'accent':'muted'} weight="medium">{label}</T>
+  const accent=color??c.accent;
+  return <Pressable accessibilityRole="button" accessibilityState={{selected:!!selected}} onPress={onPress} style={({pressed,hovered}: {pressed:boolean;hovered?:boolean})=>[s.chip,{opacity:pressed?.7:1,borderColor:selected?accent+'80':c.border,backgroundColor:selected?accent+'1F':hovered?c.edge:c.raised}]}>
+    {Icon&&<Icon size={14} color={selected?accent:c.muted}/>}<T size={12} style={selected?{color:accent}:undefined} tone="muted" weight="medium">{label}</T>
   </Pressable>;
+}
+export function FullScreen({children,onClose,header,footer}:{children:React.ReactNode;onClose:()=>void;header?:React.ReactNode;footer?:React.ReactNode}) {
+  const c=useTheme();
+  const covered=useContext(LedgerCovered);
+  const inset=useSafeAreaInsets();
+  return <Modal visible animationType="none" onRequestClose={onClose}>
+    <SafeAreaView edges={['top','left','right']} style={{flex:1,backgroundColor:c.bg}}>
+      <View style={{flex:1}} accessibilityElementsHidden={covered} importantForAccessibility={covered?'no-hide-descendants':'auto'}>
+        {header&&<View style={{width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingVertical:8}}>{header}</View>}
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingTop:8,paddingBottom:inset.bottom+(footer?75:16),gap:8}}>{children}</ScrollView>
+        {footer}
+      </View>
+      {covered&&<View style={[StyleSheet.absoluteFill,{backgroundColor:c.bg,alignItems:'center',justifyContent:'center',gap:12}]}>
+        <ShieldCheck size={34} color={c.accent}/><T weight="display" size={22}>Ledgerbook</T>
+      </View>}
+    </SafeAreaView>
+  </Modal>;
 }
 export function Field({label,value,onChange,placeholder,secret=false,numeric=false,maxLength,style}:{label:string;value:string;onChange:(value:string)=>void;placeholder?:string;secret?:boolean;numeric?:boolean;maxLength?:number;style?:StyleProp<ViewStyle>}) {
   const c=useTheme();
@@ -51,8 +107,8 @@ export function Field({label,value,onChange,placeholder,secret=false,numeric=fal
     placeholder={placeholder} placeholderTextColor={c.dim} secureTextEntry={secret} autoCapitalize="none" autoCorrect={false} keyboardType={numeric?'decimal-pad':'default'}
     maxLength={maxLength} style={{minHeight:44,borderRadius:10,borderWidth:1,borderColor:c.border,backgroundColor:c.raised,color:c.text,paddingHorizontal:12,paddingVertical:10,fontFamily:font.regular,fontSize:14}}/></View>;
 }
-export function DateField({label,value,onChange,optional=false}:{label:string;value:string;onChange:(s:string)=>void;optional?:boolean}) {
-  const [open,setOpen]=useState(false);
+export function DateField({label,value,onChange,optional=false,onDismiss}:{label:string;value:string;onChange:(s:string)=>void;optional?:boolean;onDismiss?:()=>void}) {
+  const [open,setOpen]=useState(!!onDismiss);
   const c=useTheme();
   if(Platform.OS==='web') return <View style={{gap:7,flex:1,minWidth:120}}>
     <T size={12} tone="muted" weight="medium">{label}</T>
@@ -60,10 +116,10 @@ export function DateField({label,value,onChange,optional=false}:{label:string;va
       style:{height:44,minWidth:0,borderRadius:10,border:'1px solid '+c.border,background:c.raised,color:c.text,padding:'0 12px',fontFamily:font.regular,colorScheme:c===dark?'dark':'light'}})}
   </View>;
   return <View style={{gap:7,flex:1}}><T size={12} tone="muted" weight="medium">{label}</T>
-    <Button onPress={()=>setOpen(!open)} icon={CalendarDays}>{validDate(value)?dateLabel(value,true):'Select date'}</Button>
+    {!onDismiss&&<Button onPress={()=>setOpen(!open)} icon={CalendarDays}>{validDate(value)?dateLabel(value,true):'Select date'}</Button>}
     {open&&<DateTimePicker value={new Date((validDate(value)?value:today())+'T12:00:00')} mode="date" maximumDate={new Date(today()+'T23:59:59')}
-      onChange={(_,date)=>{if(Platform.OS==='android')setOpen(false);if(date){const day=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');onChange(day);}}}/>}
-    {open&&Platform.OS==='ios'&&<Button onPress={()=>setOpen(false)}>Done</Button>}
+      onChange={(_,date)=>{if(date){const day=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');onChange(day);}if(Platform.OS==='android'){setOpen(false);onDismiss?.();}}}/>}
+    {open&&Platform.OS==='ios'&&<Button onPress={()=>{setOpen(false);onDismiss?.();}}>Done</Button>}
   </View>;
 }
 export function Sheet({title,children,onClose,wide=false}:{title:string;children:React.ReactNode;onClose:()=>void;wide?:boolean}) {
@@ -101,6 +157,6 @@ export const s=StyleSheet.create({
   between:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10},
   wrap:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8},
   button:{minHeight:42,paddingVertical:9,paddingHorizontal:14,borderWidth:1,borderRadius:10,justifyContent:'center',alignItems:'center',flexDirection:'row',gap:7},
-  chip:{minHeight:34,paddingHorizontal:11,paddingVertical:6,borderRadius:8,borderWidth:1,flexDirection:'row',alignItems:'center',gap:6},
+  chip:{minHeight:34,paddingHorizontal:11,paddingVertical:5,borderRadius:50,borderWidth:1,flexDirection:'row',alignItems:'center',gap:5},
   iconBox:{width:40,height:40,borderRadius:10,alignItems:'center',justifyContent:'center'},
 });

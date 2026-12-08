@@ -4,9 +4,9 @@ import {Delete,Fingerprint,LockKeyhole,ScanFace,ShieldCheck} from 'lucide-react-
 import {errorText} from './client';
 import {keypadFeedback} from './EntryEditor';
 import {biometricAvailable,type LedgerSession} from './session';
-import {Busy,Button,Card,Field,Notice,T,s,useTheme} from './ui';
+import {Busy,Button,Card,Field,IconTile,Notice,T,s,useTheme} from './ui';
 
-export function PinPad({label,detail,submit,extra}:{label:string;detail:string;submit:(pin:string)=>Promise<void>;extra?:React.ReactNode}) {
+export function PinPad({label,detail,submit,identity=false,onBiometric}:{label:string;detail:string;submit:(pin:string)=>Promise<void>;identity?:boolean;onBiometric?:()=>void}) {
   const c=useTheme();
   const [digits,setDigits]=useState('');
   const [busy,setBusy]=useState(false);
@@ -22,17 +22,25 @@ export function PinPad({label,detail,submit,extra}:{label:string;detail:string;s
     try{await submit(next);}catch(error){setError(errorText(error));}
     finally {setDigits('');setBusy(false);enabled.current=true;}
   }
-  return <View style={{alignItems:'center',gap:18}}>
-    <View style={{gap:6,alignItems:'center'}}><T size={25} weight="display" style={{textAlign:'center'}}>{label}</T><T size={13} tone="muted" style={{textAlign:'center'}}>{detail}</T></View>
-    <View accessibilityLabel={`${digits.length} of four digits entered`} style={{flexDirection:'row',gap:13,paddingVertical:5}}>{[0,1,2,3].map(i=><View key={i} style={{width:13,height:13,borderRadius:7,borderWidth:1,borderColor:c.copper,backgroundColor:i<digits.length?c.copper:'transparent'}}/>)}</View>
-    {!!error&&<Notice>{error}</Notice>}
-    <View style={{width:'100%',maxWidth:252,flexDirection:'row',flexWrap:'wrap',justifyContent:'center',gap:9}}>
-      {['1','2','3','4','5','6','7','8','9','','0','⌫'].map((k,i)=>k?<Pressable key={k} accessibilityRole="button" accessibilityLabel={k==='⌫'?'Backspace':k} disabled={busy} onPress={()=>void append(k)}
-        style={({pressed})=>({width:67,height:67,borderRadius:35,alignItems:'center',justifyContent:'center',backgroundColor:pressed?c.copper+'35':c.raised,borderWidth:1,borderColor:c.border})}>
-        {k==='⌫'?<Delete size={21} color={c.muted}/>:<T size={24} weight="display">{k}</T>}
-      </Pressable>:<View key={i} style={{width:67}}/>)}
+  const BioIcon=Platform.OS==='ios'?ScanFace:Fingerprint;
+  const bioLabel=Platform.OS==='ios'?'Face ID':'Biometrics';
+  return <View style={{width:'100%',alignItems:'center',gap:identity?29:17}}>
+    <View style={{gap:9,alignItems:'center'}}>
+      {identity&&<IconTile icon={LockKeyhole} color={c.accent} size={56}/>}
+      <T size={24} weight="display" style={{textAlign:'center'}}>{label}</T><T size={14} tone="muted" style={{textAlign:'center'}}>{detail}</T>
+      <View accessibilityLabel={`${digits.length} of four digits entered`} style={{flexDirection:'row',gap:16,paddingTop:9}}>
+        {[0,1,2,3].map(i=><View key={i} style={{width:14,height:14,borderRadius:7,borderWidth:1,borderColor:i<digits.length?c.accent:c.edge,backgroundColor:i<digits.length?c.accent:c.raised}}/>)}
+      </View>
+      {!!error&&<Notice>{error}</Notice>}
     </View>
-    {extra}
+    <View style={{width:'100%',maxWidth:280,flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',rowGap:15}}>
+      {['1','2','3','4','5','6','7','8','9','bio','0','⌫'].map(k=>k==='bio'&&!onBiometric?<View key={k} style={{width:'29%'}}/>:
+        <Pressable key={k} accessibilityRole="button" accessibilityLabel={k==='⌫'?'Backspace':k==='bio'?bioLabel:k}
+          disabled={busy} onPress={k==='bio'?onBiometric:()=>void append(k)}
+          style={({pressed})=>({width:'29%',height:64,borderRadius:38,alignItems:'center',justifyContent:'center',backgroundColor:pressed?c.copper+'35':k==='bio'?c.raised:c.surface,borderWidth:1,borderColor:k==='bio'?c.accent+'60':c.border})}>
+          {k==='bio'?<BioIcon size={23} color={c.accent}/>:k==='⌫'?<Delete size={21} color={c.muted}/>:<T size={22} weight="display">{k}</T>}
+        </Pressable>)}
+    </View>
   </View>;
 }
 export function Auth({session,reset,setReset}:{session:LedgerSession;reset:boolean;setReset:(value:boolean)=>void}) {
@@ -67,6 +75,21 @@ export function Auth({session,reset,setReset}:{session:LedgerSession;reset:boole
     else await session.finishSetup();
   }
   const icon=Platform.OS==='ios'?ScanFace:Fingerprint;
+  if(session.stage==='lock'||session.stage==='setup'&&!offer) {
+    const locked=session.stage==='lock';
+    const unlockWithBio=locked&&bio&&session.settings.biometry;
+    return <ScrollView style={{flex:1,backgroundColor:c.bg}} contentContainerStyle={{flexGrow:1,alignItems:'center',justifyContent:'center',padding:16,gap:21}}>
+      <View style={{width:'100%',maxWidth:390,alignItems:'center',gap:15}}>
+        <PinPad identity label={locked?'Jateen’s Ledgerbook':first?'Confirm your PIN':'Create an app PIN'}
+          detail={locked?(unlockWithBio?`Enter your PIN or use ${Platform.OS==='ios'?'Face ID':'biometrics'}`:'Enter your four-digit PIN'):first?'Enter the same four digits again.':'Choose four digits to unlock this phone.'}
+          submit={locked?session.unlockPin:create}
+          onBiometric={unlockWithBio?()=>{void session.unlockBiometric().catch(error=>setError(errorText(error)));}:undefined}/>
+        {locked&&<Button kind="ghost" onPress={()=>{setReset(true);session.wipe();}}>Forgot PIN?</Button>}
+        {error&&<Notice>{error}</Notice>}
+      </View>
+      <View style={[s.row,{gap:6}]}><ShieldCheck size={14} color={c.teal}/><T size={11} tone="muted">PIN encrypted on this device</T></View>
+    </ScrollView>;
+  }
   return <ScrollView keyboardShouldPersistTaps="handled" style={{flex:1,backgroundColor:c.bg}} contentContainerStyle={{flexGrow:1,alignItems:'center',justifyContent:'center',padding:22}}>
     <Card style={{width:'100%',maxWidth:440,padding:Platform.OS==='web'?28:20,gap:17}}>
       <View style={{alignItems:'center',gap:9}}>
@@ -85,21 +108,12 @@ export function Auth({session,reset,setReset}:{session:LedgerSession;reset:boole
         <Button kind="ghost" onPress={()=>{setRecover(!recover);setError('');setPassword('');}}>{recover?'Back to sign in':'Use a recovery code'}</Button>
         {session.previewAvailable&&<Button disabled={session.busy} onPress={()=>void session.loadDemo()}>Open sample ledger</Button>}
       </>}
-      {session.stage==='setup'&&!offer&&<PinPad label={first?'Confirm your PIN':'Create an app PIN'} detail={first?'Enter the same four digits again.':'Choose four digits to unlock this phone.'} submit={create}/>}
       {session.stage==='setup'&&offer&&<>
         <T size={20} weight="display">Unlock with {Platform.OS==='ios'?'Face ID':'biometrics'}</T>
         <T tone="muted">You can always use your PIN.</T>
         {error&&<Notice>{error}</Notice>}
         <Button kind="primary" icon={icon} onPress={()=>{void session.enrollBiometric().then(enabled=>{if(enabled)return session.finishSetup();}).catch(e=>setError(errorText(e)));}}>Enable {Platform.OS==='ios'?'Face ID':'biometrics'}</Button>
         <Button onPress={()=>void session.finishSetup()}>Use PIN only</Button>
-      </>}
-      {session.stage==='lock'&&<>
-        <PinPad label="Unlock Ledgerbook" detail="Enter your four-digit app PIN." submit={session.unlockPin}
-          extra={<View style={{gap:8,alignItems:'center'}}>
-            {session.settings.biometry&&<Button icon={icon} onPress={()=>{void session.unlockBiometric().catch(error=>setError(errorText(error)));}}>Use {Platform.OS==='ios'?'Face ID':'biometrics'}</Button>}
-            <Button kind="ghost" onPress={()=>{setReset(true);session.wipe();}}>Forgot PIN?</Button>
-          </View>}/>
-        {error&&<Notice>{error}</Notice>}
       </>}
     </Card>
   </ScrollView>;

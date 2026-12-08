@@ -5,7 +5,8 @@ import {StatusBar} from 'expo-status-bar';
 import {useLocalSearchParams,useRouter} from 'expo-router';
 import {GlassView,isGlassEffectAPIAvailable,isLiquidGlassAvailable} from 'expo-glass-effect';
 import {BlurView} from 'expo-blur';
-import {BookOpen,CalendarDays,House,Landmark,Plus,ReceiptText,RefreshCw,Settings2,ShieldCheck} from 'lucide-react-native';
+import {LinearGradient} from 'expo-linear-gradient';
+import {BookOpen,CalendarDays,House,Landmark,Plus,ReceiptText,RefreshCw,Settings as SettingsIcon,ShieldCheck} from 'lucide-react-native';
 import {dateLabel,today,type Entry,type Filters,type Kind} from '../shared/ledger';
 import {Auth} from './Auth';
 import {Dashboard} from './Dashboard';
@@ -15,13 +16,13 @@ import {exportCsv,Receipt,Saved} from './Receipt';
 import {Settings} from './Settings';
 import {useLedgerSession} from './session';
 import {errorText} from './client';
-import {Busy,Button,IconButton,Notice,T,Theme,dark,light,s,useTheme,useWide} from './ui';
+import {Busy,Button,IconButton,LedgerCovered,Notice,PageHeading,T,Theme,dark,light,s,useTheme,useWide} from './ui';
 
 const tabs=[
   {key:'home',label:'Home',icon:House},
   {key:'accounts',label:'Accounts',icon:Landmark},
   {key:'transactions',label:'Transactions',icon:ReceiptText},
-  {key:'settings',label:'Settings',icon:Settings2},
+  {key:'settings',label:'Settings',icon:SettingsIcon},
 ] as const;
 type Tab=typeof tabs[number]['key'];
 type Overlay={type:'entry';entry?:Entry;initial?:Kind;source?:string}|{type:'receipt';id:string;actions?:boolean}|{type:'saved';entry:Entry}|null;
@@ -55,16 +56,20 @@ function BottomBar({active,go,add,disabled}:{active:Tab;go:(tab:Tab)=>void;add:(
   const c=useTheme();
   const inset=useSafeAreaInsets();
   const glass=Platform.OS==='ios'&&isGlassEffectAPIAvailable()&&isLiquidGlassAvailable();
-  return <View style={{position:'absolute',left:0,right:0,bottom:0,alignItems:'center',paddingHorizontal:12,paddingBottom:Math.max(10,inset.bottom)}}>
-    <View style={{width:'100%',maxWidth:460,borderRadius:22,borderWidth:1,borderColor:c.edge,overflow:'hidden',minHeight:65,flexDirection:'row',alignItems:'center',paddingHorizontal:5,paddingVertical:5,gap:2,backgroundColor:glass?'transparent':c.surface+'F5'}}>
-      {glass?<GlassView pointerEvents="none" style={StyleSheet.absoluteFill} glassEffectStyle="regular" colorScheme={c===dark?'dark':'light'}/>:Platform.OS==='ios'?<BlurView pointerEvents="none" style={StyleSheet.absoluteFill} intensity={32} tint={c===dark?'dark':'light'}/>:null}
+  return <View pointerEvents="box-none" style={{position:'absolute',left:0,right:0,bottom:0,alignItems:'center',paddingHorizontal:10,paddingBottom:Math.max(8,inset.bottom-6)}}>
+    <View style={{width:'100%',maxWidth:460,minHeight:81,flexDirection:'row',alignItems:'flex-end',paddingHorizontal:7,paddingVertical:6,gap:2}}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill,{top:22,borderRadius:17,borderWidth:1,borderColor:c.accent+'58',overflow:'hidden',backgroundColor:glass?'transparent':c.raised+'EB'}]}>
+        {glass?<GlassView style={StyleSheet.absoluteFill} glassEffectStyle="regular" colorScheme={c===dark?'dark':'light'}/>:Platform.OS==='ios'?<BlurView style={StyleSheet.absoluteFill} intensity={32} tint={c===dark?'dark':'light'}/>:null}
+      </View>
       {tabs.map(({key,label,icon:Icon},index)=><React.Fragment key={key}>
         {index===2&&<Pressable accessibilityRole="button" accessibilityLabel="Add transaction" disabled={disabled} onPress={add}
-          style={({pressed})=>({width:52,height:47,borderRadius:15,backgroundColor:c.copper,opacity:pressed?.76:1,justifyContent:'center',alignItems:'center',marginHorizontal:3})}>
-          <Plus size={19} color={c.ink}/><T size={9} weight="bold" tone="ink">Add</T>
+          style={({pressed})=>({width:62,height:62,alignSelf:'flex-start',borderWidth:4,borderColor:c.bg,borderRadius:32,opacity:disabled?.45:pressed?.78:1,shadowColor:c.copper,shadowOpacity:.45,shadowRadius:10,shadowOffset:{width:0,height:5}})}>
+          <LinearGradient colors={[dark.accent,dark.copper]} style={{flex:1,borderRadius:28,alignItems:'center',justifyContent:'center',gap:1}}>
+            <Plus size={24} color={c.ink}/><T size={9} weight="bold" tone="ink">Add</T>
+          </LinearGradient>
         </Pressable>}
         <Pressable accessibilityRole="tab" accessibilityState={{selected:active===key}} onPress={()=>go(key)}
-          style={{flex:1,minHeight:48,borderRadius:10,alignItems:'center',justifyContent:'center',gap:4,backgroundColor:active===key?c.copper+'18':'transparent'}}>
+          style={{flex:key==='transactions'?1.33:1,minHeight:45,borderRadius:12,alignItems:'center',justifyContent:'center',gap:3,backgroundColor:active===key?c.copper+'22':'transparent'}}>
           <Icon size={18} color={active===key?c.accent:c.muted}/><T size={9} weight="medium" tone={active===key?'accent':'muted'}>{label}</T>
         </Pressable>
       </React.Fragment>)}
@@ -112,14 +117,14 @@ export default function App(){
   const home=()=>{setOverlay(null);go('home');};
   const doExport=async(filters:Filters)=>{await exportCsv(session.client,filters);};
   const ledger=session.ledger;
-  return <Theme.Provider value={c}><StatusBar style={c===dark?'light':'dark'}/>
+  return <Theme.Provider value={c}><LedgerCovered.Provider value={session.covered}><StatusBar style={c===dark?'light':'dark'}/>
     <SafeAreaView edges={['top','left','right']} style={{flex:1,backgroundColor:c.bg}}>
       {session.stage!=='active'?<Auth session={session} reset={resetPin} setReset={setResetPin}/>:<View style={{flex:1,flexDirection:'row'}}>
         {wide&&<Sidebar active={actual} go={go} demo={session.isDemo}/>}
         <View style={{flex:1,minWidth:0}}>
-          <View style={{borderBottomWidth:1,borderBottomColor:c.border,backgroundColor:c.bg}}>
+          {wide&&<View style={{borderBottomWidth:1,borderBottomColor:c.border,backgroundColor:c.bg}}>
             <View style={[s.between,{minHeight:wide?66:58,width:'100%',maxWidth:1234,alignSelf:'center',paddingHorizontal:wide?30:16}]}>
-              {wide?<View style={s.row}><CalendarDays size={16} color={c.dim}/><T size={12} tone="muted" weight="medium">{dateFull}</T></View>:<Brand/>}
+              <View style={s.row}><CalendarDays size={16} color={c.dim}/><T size={12} tone="muted" weight="medium">{dateFull}</T></View>
               <View style={s.row}>
                 {session.isDemo&&<View style={[s.row,{gap:6,backgroundColor:c.teal+'12',borderColor:c.teal+'33',borderWidth:1,paddingHorizontal:9,paddingVertical:6,borderRadius:8}]}>
                   <View style={{width:6,height:6,borderRadius:3,backgroundColor:c.teal}}/><T size={10} weight="bold" tone="teal">Sample data</T>
@@ -127,22 +132,22 @@ export default function App(){
                 <IconButton icon={RefreshCw} label="Refresh ledger" onPress={()=>void refresh()} quiet/>
               </View>
             </View>
-          </View>
+          </View>}
           <ScrollView key={actual} keyboardShouldPersistTaps="handled" style={{flex:1}}
             refreshControl={Platform.OS==='web'?undefined:<RefreshControl refreshing={refreshing} onRefresh={()=>void refresh()} tintColor={c.accent}/>}
-            contentContainerStyle={{width:'100%',maxWidth:1234,alignSelf:'center',paddingTop:wide?24:20,paddingHorizontal:wide?30:15,paddingBottom:wide?28:100,gap:18}}>
-            <View style={s.between}>
+            contentContainerStyle={{width:'100%',maxWidth:1234,alignSelf:'center',paddingTop:wide?24:13,paddingHorizontal:wide?30:16,paddingBottom:wide?28:108,gap:wide?18:12}}>
+            {wide?<View style={s.between}>
               <View style={{gap:5,flex:1}}>
                 <T size={wide?34:28} weight="display" style={{letterSpacing:-.9}}>{headlines[actual]}</T>
                 {actual==='home'&&<T size={13} tone="muted">{wide?'A snapshot of your personal finances':dateFull}</T>}
                 {actual==='accounts'&&<T size={13} tone="muted">Manage the banks tracked in your ledger</T>}
               </View>
               {wide&&!first&&<Button kind="primary" icon={Plus} disabled={!ledger||!!session.loadError} onPress={add}>Add transaction</Button>}
-            </View>
+            </View>:(actual!=='accounts'||!ledger||!!session.loadError)&&<PageHeading title={headlines[actual]} action={session.isDemo?<T size={10} tone="teal" weight="medium">Sample data</T>:undefined}/>}
             {exportError&&<Notice>{exportError}</Notice>}
             {session.loadError?<Notice onRetry={()=>void refresh()}>{session.loadError}</Notice>:!ledger?<Busy/>:<>
               {actual==='home'&&<Dashboard ledger={ledger} masked={session.settings.mask} toggle={toggle} openEntry={openEntry} viewAll={()=>go('transactions')} add={add}/>}
-              {actual==='accounts'&&<Accounts ledger={ledger} client={session.client} masked={session.settings.mask} toggle={toggle} refresh={session.reload} first={first}
+              {actual==='accounts'&&<Accounts ledger={ledger} client={session.client} masked={session.settings.mask} refresh={session.reload} first={first} showHeading={!wide}
                 transfer={source=>setOverlay({type:'entry',initial:'transfer',source})}/>}
               {actual==='transactions'&&<Transactions ledger={ledger} openEntry={openEntry} onActions={id=>openEntry(id,true)} add={add}
                 onExport={filters=>{setExportError('');void doExport(filters).catch(error=>setExportError(errorText(error)));}}/>}
@@ -156,6 +161,7 @@ export default function App(){
             onStale={id=>{void session.reload();openEntry(id);}}/>}
           {ledger&&overlay?.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}/>}
           {ledger&&overlay?.type==='receipt'&&<Receipt key={overlay.id} id={overlay.id} actions={overlay.actions} client={session.client} ledger={ledger}
+            navigation={!wide?<BottomBar active={actual} go={next=>{setOverlay(null);go(next);}} add={add} disabled={!!session.loadError}/>:undefined}
             onClose={()=>setOverlay(null)} onEdit={entry=>setOverlay({type:'entry',entry})} onDelete={()=>{setOverlay(null);void session.reload();}}/>}
         </View>
       </View>}
@@ -163,5 +169,5 @@ export default function App(){
         <ShieldCheck size={34} color={c.accent}/><T weight="display" size={22}>Ledgerbook</T>
       </View>}
     </SafeAreaView>
-  </Theme.Provider>;
+  </LedgerCovered.Provider></Theme.Provider>;
 }

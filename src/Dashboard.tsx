@@ -1,10 +1,9 @@
 import React,{useState} from 'react';
-import {Image,Pressable,View} from 'react-native';
-import {LinearGradient} from 'expo-linear-gradient';
-import {ArrowDownLeft,ArrowDownRight,ArrowRight,ArrowUpRight,CalendarDays,ChevronDown,ChevronUp,Eye,EyeOff,Landmark,ReceiptText,TrendingDown} from 'lucide-react-native';
-import Svg,{Circle} from 'react-native-svg';
+import {Pressable,View} from 'react-native';
+import {ArrowDownLeft,ArrowRight,ArrowUpRight,CalendarDays,ChevronDown,ChevronUp,Eye,EyeOff,ReceiptText} from 'lucide-react-native';
+import Svg,{Path,Text as SvgText} from 'react-native-svg';
 import {accountBalance,dateLabel,filterEntries,inr,kinds,periods,rangeFor,signedAmount,summarize,today,validDate,type Entry,type Ledger,type Period} from '../shared/ledger';
-import {Button,Card,Chip,DateField,Empty,IconButton,Label,Notice,Sheet,T,dark,entryIcon,s,useMedium,useTheme} from './ui';
+import {Button,Card,Chip,DateField,Empty,IconButton,IconTile,Label,Notice,PaymentTag,Sheet,T,entryIcon,s,useMedium,useTheme} from './ui';
 
 const amountTone=(entry:Entry)=>entry.kind==='credit'||entry.kind==='refund'?'teal':entry.kind==='transfer'?'muted':'coral';
 export function EntryRow({entry,ledger,onPress,onLongPress,showDate=true,last=false}:{entry:Entry;ledger:Ledger;onPress:()=>void;onLongPress?:()=>void;showDate?:boolean;last?:boolean}) {
@@ -16,49 +15,37 @@ export function EntryRow({entry,ledger,onPress,onLongPress,showDate=true,last=fa
   const Icon=entryIcon(entry,category?.name);
   const color=category?.kind==='debit'&&entry.kind==='debit'?category.color:c[amountTone(entry)];
   const title=entry.merchant||(entry.kind==='transfer'?`${account?.name??'Bank'} → ${destination?.name??'Bank'}`:category?.name??kinds[entry.kind]);
-  const meta=[category?.name??kinds[entry.kind],method?.name??account?.name].filter(Boolean).join(' · ');
+  const meta=[category?.name??kinds[entry.kind],account?.name].filter(Boolean).join(' · ');
   return <Pressable accessibilityRole="button" accessibilityLabel={`${title}, ${signedAmount(entry)}, ${dateLabel(entry.date,true)}`} onPress={onPress} onLongPress={onLongPress}
-    style={({hovered,pressed}:{hovered?:boolean;pressed:boolean})=>[s.between,{paddingVertical:11,paddingHorizontal:17,borderBottomWidth:last?0:1,borderBottomColor:c.border,backgroundColor:hovered||pressed?c.raised:'transparent'}]}>
+    style={({hovered,pressed}:{hovered?:boolean;pressed:boolean})=>[s.between,{paddingVertical:9,paddingHorizontal:11,borderBottomWidth:last?0:1,borderBottomColor:c.border,backgroundColor:hovered||pressed?c.raised:'transparent'}]}>
     <View style={[s.row,{flex:1,gap:12}]}>
-      <View style={[s.iconBox,{backgroundColor:color+'1D',borderColor:color+'22',borderWidth:1}]}><Icon size={17} color={color} strokeWidth={1.8}/></View>
-      <View style={{flex:1,gap:4}}><T size={13} weight="bold" lines={1}>{title}</T><T size={11} tone="muted" lines={1}>{meta}</T></View>
+      <IconTile icon={Icon} color={color}/>
+      <View style={{flex:1,gap:3}}><T size={14} weight="medium" lines={1}>{title}</T><T size={11} tone="muted" lines={1}>{meta}</T></View>
     </View>
     <View style={{alignItems:'flex-end',gap:4}}><T weight="bold" size={14} tone={amountTone(entry)}>{signedAmount(entry)}</T>
-      {showDate&&<T size={10} tone="dim" weight="mono">{dateLabel(entry.date)}</T>}
+      {method&&<PaymentTag name={method.name}/>}
+      {showDate&&<T size={10} tone="muted" weight="mono">{dateLabel(entry.date)}</T>}
     </View>
   </Pressable>;
 }
-export function Balance({ledger,masked,toggle,art=true}:{ledger:Ledger;masked:boolean;toggle:()=>void;art?:boolean}) {
+function Balance({ledger,masked,toggle}:{ledger:Ledger;masked:boolean;toggle:()=>void}) {
   const c=useTheme();
   const [open,setOpen]=useState(false);
-  const active=ledger.accounts.filter(x=>!x.archived).map(account=>({...account,...accountBalance(account,ledger.entries)}));
-  const total=active.reduce((sum,a)=>sum+a.balance,0);
-  const hero=c===dark?'#1C1919':'#FFF9F3';
-  return <Card style={{overflow:'hidden',flex:1,backgroundColor:hero,borderColor:c===dark?'#3A302D':c.border}}>
-    <View style={{minHeight:art?216:172,justifyContent:'space-between',padding:20,gap:17}}>
-      {art&&c===dark&&<>
-        <Image source={require('../assets/rupee.png')} accessibilityIgnoresInvertColors accessible={false} resizeMode="cover" style={{position:'absolute',width:'62%',height:'135%',right:0,top:'-17%',opacity:.94}}/>
-        <LinearGradient pointerEvents="none" colors={['#1C1919','#1C1919','#1C1919C9','#1C19192A','#1C191920']} locations={[0,.28,.46,.7,1]} start={{x:0,y:.5}} end={{x:1,y:.5}} style={{position:'absolute',left:0,right:0,top:0,bottom:0}}/>
-      </>}
-      <View style={[s.row,{gap:9}]}>
-        <View style={[s.iconBox,{width:32,height:32,backgroundColor:c.copper+'22',borderColor:c.copper+'35',borderWidth:1}]}><Landmark size={16} color={c.accent}/></View>
-        <Label>Available bank balance</Label>
-      </View>
-      <View style={{gap:7,alignSelf:'flex-start'}}>
-        <View style={[s.row,{gap:8,flexWrap:'wrap'}]}>
-          <T weight="display" size={art?43:36} style={{letterSpacing:-1.8,fontVariant:['tabular-nums']}}>{masked?'₹ ••••••':inr(total,true)}</T>
-          <IconButton icon={masked?EyeOff:Eye} quiet label={masked?'Show bank balance':'Hide bank balance'} onPress={toggle}/>
-        </View>
-        <T tone="muted" size={12}>Combined balance across active banks</T>
-      </View>
-      <Pressable accessibilityRole="button" accessibilityState={{expanded:open}} accessibilityLabel="Bank balance breakdown" onPress={()=>setOpen(!open)}
-        style={[s.row,{alignSelf:'flex-start',backgroundColor:c===dark?'#2E2523':c.raised,paddingHorizontal:11,paddingVertical:7,borderRadius:8,borderWidth:1,borderColor:c.copper+'44',gap:6}]}>
-        <T size={11} tone="accent" weight="bold">{active.length} {active.length===1?'bank':'banks'}</T>
-        {open?<ChevronUp size={13} color={c.accent}/>:<ChevronDown size={13} color={c.accent}/>}
-      </Pressable>
+  const active=ledger.accounts.filter(account=>!account.archived);
+  const total=active.reduce((sum,account)=>sum+accountBalance(account,ledger.entries).balance,0);
+  const Chevron=open?ChevronUp:ChevronDown;
+  return <Card style={{padding:16,gap:6}}>
+    <View style={s.between}>
+      <T size={12} tone="muted">Available bank balance</T>
+      <IconButton icon={masked?EyeOff:Eye} label={masked?'Show available balance':'Hide available balance'} onPress={toggle}/>
     </View>
-    {open&&<View style={{paddingHorizontal:20,paddingBottom:15,gap:10}}>
-      {active.map(account=><View key={account.id} style={s.between}><T size={13}>{account.name}</T><T size={13} weight="mono">{masked?'₹ ••••••':inr(account.balance,true)}</T></View>)}
+    <Pressable accessibilityRole="button" accessibilityState={{expanded:open}} accessibilityLabel="Bank balance breakdown" onPress={()=>setOpen(!open)}
+      style={[s.between,{minHeight:44,flexWrap:'wrap'}]}>
+      <T weight="display" size={34} style={{letterSpacing:-1,fontVariant:['tabular-nums']}}>{masked?'₹ ••••••':inr(total,true)}</T>
+      <View style={[s.row,{gap:3}]}><T size={12} tone="accent" weight="medium">{active.length} {active.length===1?'bank':'banks'}</T><Chevron size={14} color={c.accent}/></View>
+    </Pressable>
+    {open&&<View style={{gap:6}}>
+      {active.map(account=><View key={account.id} style={[s.between,{padding:8,borderRadius:7,backgroundColor:c.raised}]}><T size={13}>{account.name}</T><T size={12} weight="mono">{masked?'₹ ••••••':inr(accountBalance(account,ledger.entries).balance,true)}</T></View>)}
       {!active.length&&<T tone="muted">Add a bank to start tracking its balance.</T>}
     </View>}
   </Card>;
@@ -66,18 +53,29 @@ export function Balance({ledger,masked,toggle,art=true}:{ledger:Ledger;masked:bo
 export function CashFlow({entries,range,compact=false}:{entries:Entry[];range?:string;compact?:boolean}) {
   const c=useTheme();
   const {income,gross,refunds,net}=summarize(entries);
-  return <Card style={{padding:compact?14:18,gap:14}}>
-    {!compact&&<View style={s.between}><View style={{gap:4}}><T size={17} weight="display">Income & spending</T>{range&&<T size={11} tone="muted">{range}</T>}</View></View>}
-    <View style={{flexDirection:'row',gap:8,flexWrap:'wrap'}}>
-      {([{label:'Money in',value:income,color:'teal',icon:ArrowDownLeft},{label:'Money out',value:gross,color:'coral',icon:ArrowUpRight},{label:'Net flow',value:net,color:net>=0?'teal':'coral',icon:ArrowDownRight}] as const).map(m=>(
-        <View key={m.label} style={{flexGrow:1,flexBasis:95,gap:8,backgroundColor:c.raised,borderColor:c.border,borderWidth:1,borderRadius:10,padding:11}}>
-          <View style={[s.row,{gap:5}]}><m.icon size={14} color={c[m.color]}/><T size={11} tone="muted">{m.label}</T></View>
-          <T size={18} weight="display" tone={m.color}>{m.label==='Net flow'&&m.value>0?'+':''}{inr(m.value)}</T>
+  return <View style={{gap:8}}>
+    {!compact&&<View style={s.between}>
+      <T size={16} weight="bold">Income &amp; spending</T>
+      {range&&<T size={10} tone="muted" weight="mono" style={{textAlign:'right',flexShrink:1}}>{range}</T>}
+    </View>}
+    <Card style={{padding:compact?12:10,gap:8}}>
+      <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
+        <View style={{flexGrow:1,flexBasis:compact?82:110,gap:4,padding:compact?0:9,borderRadius:7,backgroundColor:compact?'transparent':c.raised}}>
+          <View style={[s.row,{gap:4}]}>{!compact&&<ArrowDownLeft size={14} color={c.teal}/>}<T size={11} tone="muted">{compact?'Money in':'Income'}</T></View>
+          <T size={compact?15:18} weight="bold" tone="teal">{inr(income)}</T>
         </View>
-      ))}
-    </View>
-    {refunds>0&&<T size={11} tone="muted">Refunds received {inr(refunds)} · Net spending {inr(gross-refunds)}</T>}
-  </Card>;
+        <View style={{flexGrow:1,flexBasis:compact?82:110,gap:4,padding:compact?0:9,borderRadius:7,backgroundColor:compact?'transparent':c.raised}}>
+          <View style={[s.row,{gap:4}]}>{!compact&&<ArrowUpRight size={14} color={c.coral}/>}<T size={11} tone="muted">{compact?'Money out':'Spending'}</T></View>
+          <T size={compact?15:18} weight="bold" tone="coral">{inr(gross)}</T>
+        </View>
+        {compact&&<View style={{flexGrow:1,flexBasis:82,gap:4,alignItems:'flex-end'}}>
+          <T size={11} tone="muted">Net flow</T><T size={15} weight="bold">{net>0?'+':''}{inr(net)}</T>
+        </View>}
+      </View>
+      {!compact&&<View style={s.between}><T size={11} tone="muted">Net flow</T><T size={12} weight="bold">{net>0?'+':''}{inr(net)}</T></View>}
+      {refunds>0&&<T size={11} tone="muted">Refunds received {inr(refunds)} · Net spending {inr(gross-refunds)}</T>}
+    </Card>
+  </View>;
 }
 type CategoryTotals=ReturnType<typeof summarize>['categories'];
 function SpendingChart({categories,ledger,open}:{categories:CategoryTotals;ledger:Ledger;open:(id:string)=>void}) {
@@ -85,24 +83,40 @@ function SpendingChart({categories,ledger,open}:{categories:CategoryTotals;ledge
   const rows=Object.entries(categories).map(([id,value])=>({id,value,category:ledger.categories.find(x=>x.id===id)})).filter(x=>x.value!==0)
     .sort((a,b)=>b.value-a.value);
   const total=rows.reduce((sum,x)=>sum+Math.max(0,x.value),0);
-  const circumference=2*Math.PI*54;
-  let position=0;
+  const centerX=170,centerY=82,radius=56;
+  const point=(angle:number,distance:number)=>[centerX+Math.cos(angle)*distance,centerY+Math.sin(angle)*distance] as const;
+  let position=-Math.PI/2;
+  const wedges=rows.filter(row=>row.value>0).map(row=>{
+    const angle=(row.value/total)*2*Math.PI;
+    const [x,y]=point(position,radius);
+    const [endX,endY]=point(position+Math.min(angle,2*Math.PI-.0001),radius);
+    const mid=position+angle/2;
+    position+=angle;
+    return {...row,share:row.value/total,mid,d:`M ${centerX} ${centerY} L ${x} ${y} A ${radius} ${radius} 0 ${angle>Math.PI?1:0} 1 ${endX} ${endY} Z`};
+  });
+  const top=wedges.slice(0,5);
+  const callouts=[false,true].flatMap(right=>top.filter(row=>(Math.cos(row.mid)>=0)===right)
+    .sort((a,b)=>Math.sin(a.mid)-Math.sin(b.mid)).map((row,index,side)=>({...row,right,y:side.length===1?centerY:29+index*106/(side.length-1)})));
   return <Card style={{overflow:'hidden'}}>
     <View style={{paddingHorizontal:18,paddingTop:17,gap:4}}>
-      <T size={18} weight="display">Where your money went</T><T size={12} tone="muted">Net spending by category</T>
+      <T size={16} weight="bold">Where your money went</T><T size={11} tone="muted">Net spending by category</T>
     </View>
-    {total>0&&<View style={{height:179,alignItems:'center',justifyContent:'center'}}>
-      <Svg width={145} height={145} viewBox="0 0 145 145">
-        <Circle cx={72.5} cy={72.5} r={54} stroke={c.raised} strokeWidth={22} fill="none"/>
-        {rows.filter(x=>x.value>0).map(row=>{
-          const size=(row.value/total)*circumference;
-          const offset=position;
-          position+=size;
-          return <Circle key={row.id} cx={72.5} cy={72.5} r={54} stroke={row.category?.color??c.copper} strokeWidth={22} fill="none"
-            strokeDasharray={[Math.max(0,size-(rows.length>1?3.5:0)),circumference]} strokeDashoffset={-offset} rotation={-90} origin="72.5,72.5" onPress={()=>open(row.id)}/>;
+    {total>0&&<View style={{width:'100%',aspectRatio:2}}>
+      <Svg width="100%" height="100%" viewBox="0 0 340 164">
+        {wedges.map(row=><Path key={row.id} d={row.d} fill={row.category?.color??c.copper} stroke={c.surface} strokeWidth={1.2} onPress={()=>open(row.id)}/>)}
+        {callouts.map(row=>{
+          const color=row.category?.color??c.copper;
+          const [x,y]=point(row.mid,radius);
+          const elbow=row.right?237:103;const stop=row.right?252:88;
+          return <React.Fragment key={row.id}>
+            <Path d={`M ${x} ${y} L ${elbow} ${row.y} L ${stop} ${row.y}`} fill="none" stroke={color} strokeWidth={1.2}/>
+            <SvgText x={row.right?257:83} y={row.y-2} fill={c.text} fontSize={10} textAnchor={row.right?'start':'end'} onPress={()=>open(row.id)}>
+              {(row.category?.name??'Other').slice(0,13)}
+            </SvgText>
+            <SvgText x={row.right?257:83} y={row.y+11} fill={color} fontSize={10} textAnchor={row.right?'start':'end'}>{Math.round(row.share*100)}%</SvgText>
+          </React.Fragment>;
         })}
       </Svg>
-      <View pointerEvents="none" style={{position:'absolute',alignItems:'center',gap:3}}><T tone="muted" size={10} weight="medium">Net spent</T><T size={19} weight="display">{inr(rows.reduce((sum,row)=>sum+row.value,0))}</T></View>
     </View>}
     {!rows.length&&<Empty title="No spending in this period" detail="Expenses in the selected range will appear here."/>}
     <View style={{paddingHorizontal:17,paddingBottom:11}}>
@@ -119,6 +133,7 @@ export function Dashboard({ledger,masked,toggle,openEntry,viewAll,add}:{ledger:L
   const wide=useMedium();
   const [period,setPeriod]=useState<Period>('This Month');
   const [select,setSelect]=useState(false);
+  const [morePeriods,setMorePeriods]=useState(false);
   const [custom,setCustom]=useState(rangeFor('This Month'));
   const [dates,setDates]=useState(custom);
   const [dateError,setDateError]=useState('');
@@ -126,7 +141,7 @@ export function Dashboard({ledger,masked,toggle,openEntry,viewAll,add}:{ledger:L
   const range=period==='Custom'?custom:rangeFor(period);
   const label=`${dateLabel(range.start)} – ${dateLabel(range.end,true)}`;
   const entries=filterEntries(ledger,range);
-  const {gross,refunds,spending,categories}=summarize(entries);
+  const {spending,categories}=summarize(entries);
   const recent=ledger.entries.slice(0,5);
   const detail=entries.filter(row=>row.categoryId===categoryId&&(row.kind==='debit'||row.kind==='refund'));
   const subcategories=detail.reduce<Record<string,number>>((sum,row)=>{
@@ -134,25 +149,43 @@ export function Dashboard({ledger,masked,toggle,openEntry,viewAll,add}:{ledger:L
     sum[name]=(sum[name]??0)+(row.kind==='refund'?-row.amount:row.amount);
     return sum;
   },{});
-  const recentList=<Card style={{overflow:'hidden'}}>
-    <View style={[s.between,{paddingHorizontal:17,paddingVertical:14,borderBottomColor:c.border,borderBottomWidth:1}]}>
-      <View style={{gap:4}}><T size={18} weight="display">Recent transactions</T><T size={12} tone="muted">Your latest ledger activity</T></View>
-      <Button onPress={viewAll} icon={ArrowRight} kind="ghost">View all</Button>
+  const recentList=<View style={{gap:8}}>
+    <View style={s.between}>
+      <T size={16} weight="bold">Recent transactions</T>
+      <Button onPress={viewAll} icon={ArrowRight} kind="ghost" style={{minHeight:34,paddingVertical:4,paddingHorizontal:3}}>View all</Button>
     </View>
-    {recent.map((entry,i)=><EntryRow key={entry.id} entry={entry} ledger={ledger} onPress={()=>openEntry(entry.id)} last={i===recent.length-1}/>)}
-    {!recent.length&&<Empty icon={ReceiptText} title="No transactions yet" detail="Your first entry will appear here." action={<Button onPress={add}>Add a transaction</Button>}/>}
-  </Card>;
+    <Card style={{overflow:'hidden'}}>{recent.map((entry,i)=><EntryRow key={entry.id} entry={entry} ledger={ledger} onPress={()=>openEntry(entry.id)} last={i===recent.length-1}/>)}
+    {!recent.length&&<Empty icon={ReceiptText} title="No transactions yet" detail="Your first entry will appear here." action={<Button onPress={add}>Add a transaction</Button>}/>}</Card>
+  </View>;
   const chart=<SpendingChart categories={categories} ledger={ledger} open={setCategoryId}/>;
   return <View style={{gap:16}}>
     <View style={{flexDirection:wide?'row':'column',gap:16,alignItems:'stretch'}}>
       <View style={{flex:wide?1.53:undefined}}><Balance ledger={ledger} masked={masked} toggle={toggle}/></View>
-      <Card style={{flex:wide?1:undefined,padding:19,minHeight:216,justifyContent:'space-between',gap:13}}>
-        <View style={s.between}><View style={s.row}><View style={[s.iconBox,{width:32,height:32,backgroundColor:c.copper+'1E',borderColor:c.copper+'32',borderWidth:1}]}><TrendingDown size={16} color={c.accent}/></View><Label>Spending overview</Label></View>
-          <IconButton icon={CalendarDays} quiet label="Change reporting period" onPress={()=>setSelect(true)}/>
+      <View style={{flex:wide?1:undefined,gap:8}}>
+        <View style={s.between}>
+          <T size={16} weight="bold">Spending overview</T>
+          <View style={[s.row,{gap:5}]}>
+            <Chip label="Periods" icon={morePeriods?ChevronUp:ChevronDown} selected={morePeriods} onPress={()=>setMorePeriods(!morePeriods)}/>
+            <IconButton icon={CalendarDays} label="Custom date range" onPress={()=>setSelect(true)}/>
+          </View>
         </View>
-        <View style={{gap:5}}><T size={36} weight="display" style={{letterSpacing:-1.1}}>{inr(spending)}</T><T size={12} tone="muted">{refunds?`Spent ${inr(gross)} · Refunds ${inr(refunds)}`:label}</T></View>
-        <View style={s.between}><Chip selected label={period} icon={ChevronDown} onPress={()=>setSelect(true)}/>{refunds>0&&<T size={11} tone="muted">{label}</T>}</View>
-      </Card>
+        <Pressable accessibilityRole="button" accessibilityLabel="Change reporting period" onPress={()=>setMorePeriods(!morePeriods)}>
+          <Card style={{padding:16,backgroundColor:c.raised,borderColor:c.accent}}>
+            <View style={[s.between,{flexWrap:'wrap'}]}>
+              <View style={{gap:3}}><T size={12} tone="accent" weight="medium">{period}</T><T size={11} tone="muted">{label}</T></View>
+              <T size={24} weight="display">{inr(spending)}</T>
+            </View>
+          </Card>
+        </Pressable>
+        {morePeriods&&<View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
+          {periods.filter(p=>p!=='Custom').filter(p=>p!==period).map(p=>{
+            const other=rangeFor(p);
+            return <Pressable accessibilityRole="button" key={p} onPress={()=>setPeriod(p)} style={{flexGrow:1,flexBasis:91}}>
+              <Card style={{padding:9,gap:5}}><T size={11} tone="muted">{p}</T><T size={14} weight="bold">{inr(summarize(filterEntries(ledger,other)).spending)}</T></Card>
+            </Pressable>;
+          })}
+        </View>}
+      </View>
     </View>
     {wide?<View style={{flexDirection:'row',gap:16,alignItems:'flex-start'}}>
       <View style={{flex:1.53,gap:16}}>{recentList}<CashFlow entries={entries} range={label}/></View>
