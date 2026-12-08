@@ -1,0 +1,14 @@
+{
+  "expo":{
+    "name":"Jateen’s Ledgerbook",
+    "slug":"jateen-ledgerbook",
+    "scheme":"ledgerbook",
+    "version":"1.0.0",
+    "icon":"./assets/rupee.png",
+    "userInterfaceStyle":"automatic",
+    "ios":{"bundleIdentifier":"com.jateen.ledgerbook","supportsTablet":false},
+    "android":{"package":"com.jateen.ledgerbook"},
+    "web":{"output":"single","favicon":"./assets/rupee.png","bundler":"metro"},
+    "plugins":["expo-router","expo-font","expo-secure-store","expo-sharing",["expo-local-authentication",{"faceIDPermission":"Use Face ID to unlock your Ledgerbook."}]]
+  }
+}

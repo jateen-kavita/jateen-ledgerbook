@@ -1,0 +1,167 @@
+import React,{useEffect,useState} from 'react';
+import {AppState,Platform,Pressable,RefreshControl,ScrollView,StyleSheet,View,useColorScheme} from 'react-native';
+import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
+import {StatusBar} from 'expo-status-bar';
+import {useLocalSearchParams,useRouter} from 'expo-router';
+import {GlassView,isGlassEffectAPIAvailable,isLiquidGlassAvailable} from 'expo-glass-effect';
+import {BlurView} from 'expo-blur';
+import {BookOpen,CalendarDays,House,Landmark,Plus,ReceiptText,RefreshCw,Settings2,ShieldCheck} from 'lucide-react-native';
+import {dateLabel,today,type Entry,type Filters,type Kind} from '../shared/ledger';
+import {Auth} from './Auth';
+import {Dashboard} from './Dashboard';
+import {EntryEditor} from './EntryEditor';
+import {Accounts,Transactions} from './LedgerScreens';
+import {exportCsv,Receipt,Saved} from './Receipt';
+import {Settings} from './Settings';
+import {useLedgerSession} from './session';
+import {errorText} from './client';
+import {Busy,Button,IconButton,Notice,T,Theme,dark,light,s,useTheme,useWide} from './ui';
+
+const tabs=[
+  {key:'home',label:'Home',icon:House},
+  {key:'accounts',label:'Accounts',icon:Landmark},
+  {key:'transactions',label:'Transactions',icon:ReceiptText},
+  {key:'settings',label:'Settings',icon:Settings2},
+] as const;
+type Tab=typeof tabs[number]['key'];
+type Overlay={type:'entry';entry?:Entry;initial?:Kind;source?:string}|{type:'receipt';id:string;actions?:boolean}|{type:'saved';entry:Entry}|null;
+
+function Brand(){
+  const c=useTheme();
+  return <View style={[s.row,{gap:10}]}>
+    <View style={[s.iconBox,{width:37,height:37,backgroundColor:c.copper+'22',borderWidth:1,borderColor:c.copper+'44'}]}><BookOpen size={19} color={c.accent} strokeWidth={1.8}/></View>
+    <View style={{gap:3}}><T size={17} weight="display">Ledgerbook</T><T size={10} tone="muted" weight="medium">Jateen’s personal ledger</T></View>
+  </View>;
+}
+function Sidebar({active,go,demo}:{active:Tab;go:(tab:Tab)=>void;demo:boolean}){
+  const c=useTheme();
+  return <View style={{width:219,backgroundColor:c.side,borderRightColor:c.border,borderRightWidth:1,paddingTop:24,paddingHorizontal:13,paddingBottom:17}}>
+    <View style={{paddingHorizontal:9,paddingBottom:24,borderBottomWidth:1,borderBottomColor:c.border}}><Brand/></View>
+    <View style={{gap:5,paddingTop:20,flex:1}}>
+      {tabs.map(({key,label,icon:Icon})=><Pressable key={key} accessibilityRole="tab" accessibilityState={{selected:active===key}} onPress={()=>go(key)}
+        style={({pressed})=>[s.row,{minHeight:46,paddingHorizontal:12,borderRadius:10,borderWidth:1,borderColor:active===key?c.copper+'45':'transparent',backgroundColor:active===key?c.copper+'1A':pressed?c.raised:'transparent'}]}>
+        <Icon size={18} color={active===key?c.accent:c.muted} strokeWidth={1.7}/><T size={13} weight={active===key?'bold':'medium'} tone={active===key?'accent':'muted'}>{label}</T>
+      </Pressable>)}
+    </View>
+    <View style={{paddingLeft:8,paddingRight:4,paddingTop:14,borderTopWidth:1,borderTopColor:c.border}}>
+      <View style={s.row}>
+        <View style={[s.iconBox,{width:34,height:34,borderRadius:18,backgroundColor:c.copper+'20',borderColor:c.copper+'44',borderWidth:1}]}><T tone="accent" weight="display" size={16}>J</T></View>
+        <View style={{gap:4}}><T size={13} weight="bold">Jateen</T><T size={10} tone="muted">{demo?'Sample ledger':'Private account'}</T></View>
+      </View>
+    </View>
+  </View>;
+}
+function BottomBar({active,go,add,disabled}:{active:Tab;go:(tab:Tab)=>void;add:()=>void;disabled:boolean}){
+  const c=useTheme();
+  const inset=useSafeAreaInsets();
+  const glass=Platform.OS==='ios'&&isGlassEffectAPIAvailable()&&isLiquidGlassAvailable();
+  return <View style={{position:'absolute',left:0,right:0,bottom:0,alignItems:'center',paddingHorizontal:12,paddingBottom:Math.max(10,inset.bottom)}}>
+    <View style={{width:'100%',maxWidth:460,borderRadius:22,borderWidth:1,borderColor:c.edge,overflow:'hidden',minHeight:65,flexDirection:'row',alignItems:'center',paddingHorizontal:5,paddingVertical:5,gap:2,backgroundColor:glass?'transparent':c.surface+'F5'}}>
+      {glass?<GlassView pointerEvents="none" style={StyleSheet.absoluteFill} glassEffectStyle="regular" colorScheme={c===dark?'dark':'light'}/>:Platform.OS==='ios'?<BlurView pointerEvents="none" style={StyleSheet.absoluteFill} intensity={32} tint={c===dark?'dark':'light'}/>:null}
+      {tabs.map(({key,label,icon:Icon},index)=><React.Fragment key={key}>
+        {index===2&&<Pressable accessibilityRole="button" accessibilityLabel="Add transaction" disabled={disabled} onPress={add}
+          style={({pressed})=>({width:52,height:47,borderRadius:15,backgroundColor:c.copper,opacity:pressed?.76:1,justifyContent:'center',alignItems:'center',marginHorizontal:3})}>
+          <Plus size={19} color={c.ink}/><T size={9} weight="bold" tone="ink">Add</T>
+        </Pressable>}
+        <Pressable accessibilityRole="tab" accessibilityState={{selected:active===key}} onPress={()=>go(key)}
+          style={{flex:1,minHeight:48,borderRadius:10,alignItems:'center',justifyContent:'center',gap:4,backgroundColor:active===key?c.copper+'18':'transparent'}}>
+          <Icon size={18} color={active===key?c.accent:c.muted}/><T size={9} weight="medium" tone={active===key?'accent':'muted'}>{label}</T>
+        </Pressable>
+      </React.Fragment>)}
+    </View>
+  </View>;
+}
+const headlines:Record<Tab,string>={home:'Home',accounts:'Accounts',transactions:'Transactions',settings:'Settings'};
+export default function App(){
+  const session=useLedgerSession();
+  const system=useColorScheme();
+  const c=session.settings.theme==='light'||session.settings.theme==='system'&&system==='light'?light:dark;
+  const router=useRouter();
+  const params=useLocalSearchParams<{tab?:Tab}>();
+  const tab=tabs.some(x=>x.key===params.tab)?params.tab!:'home';
+  const [overlay,setOverlay]=useState<Overlay>(null);
+  const [resetPin,setResetPin]=useState(false);
+  const [exportError,setExportError]=useState('');
+  const [refreshing,setRefreshing]=useState(false);
+  const first=!!session.ledger&&!session.ledger.accounts.length&&!session.isDemo;
+  const actual=first&&tab==='home'?'accounts':tab;
+  const wide=useWide();
+  const now=today();
+  const dateFull=new Intl.DateTimeFormat('en-IN',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(now+'T00:00:00Z'));
+
+  useEffect(()=>{
+    if(session.stage!=='active'){setOverlay(null);setExportError('');}
+    if(session.stage==='active')setResetPin(false);
+  },[session.stage]);
+  useEffect(()=>{
+    if(Platform.OS==='web'||session.stage!=='active')return;
+    const sub=AppState.addEventListener('change',state=>{if(state==='active'&&session.settings.relock!==0)void session.reload();});
+    return ()=>sub.remove();
+  },[session.stage,session.settings.relock]);
+  const go=(next:Tab)=>{
+    if(next===tab)return;
+    setExportError('');router.setParams({tab:next});
+  };
+  async function refresh(){
+    setRefreshing(true);
+    try{await session.reload();}finally{setRefreshing(false);}
+  }
+  const add=()=>{if(session.ledger&&!session.loadError)setOverlay({type:'entry'});};
+  const openEntry=(id:string,actions=false)=>setOverlay({type:'receipt',id,actions});
+  const toggle=()=>void session.updateSettings({mask:!session.settings.mask}).catch(error=>setExportError(errorText(error)));
+  const home=()=>{setOverlay(null);go('home');};
+  const doExport=async(filters:Filters)=>{await exportCsv(session.client,filters);};
+  const ledger=session.ledger;
+  return <Theme.Provider value={c}><StatusBar style={c===dark?'light':'dark'}/>
+    <SafeAreaView edges={['top','left','right']} style={{flex:1,backgroundColor:c.bg}}>
+      {session.stage!=='active'?<Auth session={session} reset={resetPin} setReset={setResetPin}/>:<View style={{flex:1,flexDirection:'row'}}>
+        {wide&&<Sidebar active={actual} go={go} demo={session.isDemo}/>}
+        <View style={{flex:1,minWidth:0}}>
+          <View style={{borderBottomWidth:1,borderBottomColor:c.border,backgroundColor:c.bg}}>
+            <View style={[s.between,{minHeight:wide?66:58,width:'100%',maxWidth:1234,alignSelf:'center',paddingHorizontal:wide?30:16}]}>
+              {wide?<View style={s.row}><CalendarDays size={16} color={c.dim}/><T size={12} tone="muted" weight="medium">{dateFull}</T></View>:<Brand/>}
+              <View style={s.row}>
+                {session.isDemo&&<View style={[s.row,{gap:6,backgroundColor:c.teal+'12',borderColor:c.teal+'33',borderWidth:1,paddingHorizontal:9,paddingVertical:6,borderRadius:8}]}>
+                  <View style={{width:6,height:6,borderRadius:3,backgroundColor:c.teal}}/><T size={10} weight="bold" tone="teal">Sample data</T>
+                </View>}
+                <IconButton icon={RefreshCw} label="Refresh ledger" onPress={()=>void refresh()} quiet/>
+              </View>
+            </View>
+          </View>
+          <ScrollView key={actual} keyboardShouldPersistTaps="handled" style={{flex:1}}
+            refreshControl={Platform.OS==='web'?undefined:<RefreshControl refreshing={refreshing} onRefresh={()=>void refresh()} tintColor={c.accent}/>}
+            contentContainerStyle={{width:'100%',maxWidth:1234,alignSelf:'center',paddingTop:wide?24:20,paddingHorizontal:wide?30:15,paddingBottom:wide?28:100,gap:18}}>
+            <View style={s.between}>
+              <View style={{gap:5,flex:1}}>
+                <T size={wide?34:28} weight="display" style={{letterSpacing:-.9}}>{headlines[actual]}</T>
+                {actual==='home'&&<T size={13} tone="muted">{wide?'A snapshot of your personal finances':dateFull}</T>}
+                {actual==='accounts'&&<T size={13} tone="muted">Manage the banks tracked in your ledger</T>}
+              </View>
+              {wide&&!first&&<Button kind="primary" icon={Plus} disabled={!ledger||!!session.loadError} onPress={add}>Add transaction</Button>}
+            </View>
+            {exportError&&<Notice>{exportError}</Notice>}
+            {session.loadError?<Notice onRetry={()=>void refresh()}>{session.loadError}</Notice>:!ledger?<Busy/>:<>
+              {actual==='home'&&<Dashboard ledger={ledger} masked={session.settings.mask} toggle={toggle} openEntry={openEntry} viewAll={()=>go('transactions')} add={add}/>}
+              {actual==='accounts'&&<Accounts ledger={ledger} client={session.client} masked={session.settings.mask} toggle={toggle} refresh={session.reload} first={first}
+                transfer={source=>setOverlay({type:'entry',initial:'transfer',source})}/>}
+              {actual==='transactions'&&<Transactions ledger={ledger} openEntry={openEntry} onActions={id=>openEntry(id,true)} add={add}
+                onExport={filters=>{setExportError('');void doExport(filters).catch(error=>setExportError(errorText(error)));}}/>}
+              {actual==='settings'&&<Settings session={session} ledger={ledger} onExport={doExport}/>}
+            </>}
+          </ScrollView>
+          {!wide&&(!first||actual!=='accounts')&&<BottomBar active={actual} go={go} add={add} disabled={!ledger||!!session.loadError}/>}
+          {ledger&&overlay?.type==='entry'&&<EntryEditor ledger={ledger} client={session.client} entry={overlay.entry} initial={overlay.initial} source={overlay.source}
+            onClose={()=>overlay.entry?openEntry(overlay.entry.id):setOverlay(null)}
+            onSaved={(entry,updated)=>{void session.reload();setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
+            onStale={id=>{void session.reload();openEntry(id);}}/>}
+          {ledger&&overlay?.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}/>}
+          {ledger&&overlay?.type==='receipt'&&<Receipt key={overlay.id} id={overlay.id} actions={overlay.actions} client={session.client} ledger={ledger}
+            onClose={()=>setOverlay(null)} onEdit={entry=>setOverlay({type:'entry',entry})} onDelete={()=>{setOverlay(null);void session.reload();}}/>}
+        </View>
+      </View>}
+      {session.covered&&<View style={[StyleSheet.absoluteFill,{backgroundColor:c.bg,alignItems:'center',justifyContent:'center',gap:12}]}>
+        <ShieldCheck size={34} color={c.accent}/><T weight="display" size={22}>Ledgerbook</T>
+      </View>}
+    </SafeAreaView>
+  </Theme.Provider>;
+}

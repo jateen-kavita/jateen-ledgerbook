@@ -1,0 +1,14 @@
+node_modules/
+.expo/
+dist/
+dist-ios/
+.netlify/
+.env
+.env.*
+!.env.example
+.preview-db/
+*.ipa
+*.apk
+ios/
+android/
+*.log

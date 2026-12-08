@@ -1,0 +1,16 @@
+[build]
+command = "npm run build:web"
+publish = "dist"
+functions = "netlify/functions"
+
+[build.environment]
+NODE_VERSION = "24"
+EXPO_NO_TELEMETRY = "1"
+
+[functions]
+node_bundler = "esbuild"
+
+[[redirects]]
+from = "/*"
+to = "/index.html"
+status = 200

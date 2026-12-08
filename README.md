@@ -1,0 +1,27 @@
+# Jateen’s Ledgerbook
+
+A private, iPhone-first INR ledger built with Expo SDK 58, Expo Router and TypeScript. Netlify Functions serve the API and Neon Postgres stores the cloud ledger. The app bundles the two rupee artworks supplied in the Stitch export and loads its fonts from bundled packages.
+
+## Preview in Expo Go
+
+Use Node 24 and install the dependencies with `npm ci`. Sign in on the PC with `npx expo login` and sign in to Expo Go on the iPhone with the same Expo account. Connect both devices to the same Wi-Fi. Run `npm run preview:ios` from this folder and scan the QR with the iPhone Camera.
+
+Select **Open sample ledger** and set a four-digit PIN. The preview uses fictional entries and a PostgreSQL-compatible local database on this PC. It uses HTTP on the local network, so keep personal financial details out of this preview. Keep the terminal open while testing. If the PC has multiple network adapters, set `LEDGERBOOK_LAN_HOST` to its Wi-Fi IPv4 address before starting.
+
+To preview against a deployed staging API instead, set `EXPO_PUBLIC_API_URL` to the Netlify site origin, for example `https://ledgerbook-staging.netlify.app`, before running the same command. For a native app, the API origin is compiled into the bundle.
+
+## Staging and production
+
+1. Use isolated Neon databases and Netlify sites for staging and production. Keep deploy previews away from production credentials.
+2. Set `DATABASE_URL_UNPOOLED` for the intended database in the local environment. Run `npm run provision -- --migrate-only`. To provision the initial private username/password, also set `LEDGERBOOK_USERNAME` and `LEDGERBOOK_PASSWORD` locally and run `npm run provision`. A database with an existing user requires an explicit operator decision before creating another account.
+3. Set the pooled `DATABASE_URL` as a server-side Functions environment variable for the intended Netlify site. Deploy the repo using `netlify.toml`. Confirm `GET /v1/health`, then connect Expo Go using the staging site origin.
+4. On staging, verify PIN and first-bank setup, a Food debit with a merchant, credit, transfer, refund and card settlement, category drill-down, edit/delete, CSV and receipt sharing, reconnect/retry, sign-out and fresh sign-in. Verify recovery with a disposable staging account. Complete this pass before using a production ledger.
+
+API sessions use short-lived opaque access tokens and rotating refresh tokens backed by hashed database records. The mobile app uses SecureStore for the refresh token, PIN verifier, retries and app-lock preferences. The PIN unlocks a device session. Username and password authenticate the cloud account.
+
+## Recovery and maintenance
+
+- In Settings, generate one-time recovery codes and save them privately. Generating codes invalidates older unused codes. To reset the cloud password, use **Use a recovery code** on the sign-in screen. Recovery revokes existing cloud sessions. For a forgotten device PIN, choose **Forgot PIN?**, sign in, then choose a new PIN.
+- Test database recovery on an isolated Neon branch from a known point in time, or restore a direct-connection `pg_dump` to a separate staging database. Compare account counts, ledger totals and a CSV for a known date range. Keep backup files and database credentials out of the repository.
+- Verify with `npm run typecheck`, `npm test`, and `npx expo export --platform ios --output-dir dist-ios`.
+- A signed standalone iPhone build, native Face ID, Liquid Glass fidelity, file handling and app-switcher privacy require installed-build device checks. Android device testing is a later phase.
