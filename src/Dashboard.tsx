@@ -1,7 +1,7 @@
 import React,{useState} from 'react';
 import {Pressable,View} from 'react-native';
 import {ArrowDownLeft,ArrowRight,ArrowUpRight,CalendarDays,ChevronDown,ChevronUp,Eye,EyeOff,ReceiptText} from 'lucide-react-native';
-import Svg,{Path,Text as SvgText} from 'react-native-svg';
+import Svg,{Circle,Path} from 'react-native-svg';
 import {accountBalance,dateLabel,filterEntries,inr,kinds,periods,rangeFor,signedAmount,summarize,today,validDate,type Entry,type Ledger,type Period} from '../shared/ledger';
 import {Button,Card,Chip,DateField,Empty,IconButton,IconTile,Label,Notice,PaymentTag,Sheet,T,entryIcon,s,useMedium,useTheme} from './ui';
 
@@ -53,6 +53,7 @@ function Balance({ledger,masked,toggle}:{ledger:Ledger;masked:boolean;toggle:()=
 export function CashFlow({entries,range,compact=false}:{entries:Entry[];range?:string;compact?:boolean}) {
   const c=useTheme();
   const {income,gross,refunds,net}=summarize(entries);
+  const netAmount=(net>0?'+':'')+inr(net);
   return <View style={{gap:8}}>
     {!compact&&<View style={s.between}>
       <T size={16} weight="bold">Income &amp; spending</T>
@@ -69,10 +70,12 @@ export function CashFlow({entries,range,compact=false}:{entries:Entry[];range?:s
           <T size={compact?15:18} weight="bold" tone="coral">{inr(gross)}</T>
         </View>
         {compact&&<View style={{flexGrow:1,flexBasis:82,gap:4,alignItems:'flex-end'}}>
-          <T size={11} tone="muted">Net flow</T><T size={15} weight="bold">{net>0?'+':''}{inr(net)}</T>
+          <T size={11} tone="netFlow">Net flow</T><T size={15} weight="bold" tone="netFlow">{netAmount}</T>
         </View>}
       </View>
-      {!compact&&<View style={s.between}><T size={11} tone="muted">Net flow</T><T size={12} weight="bold">{net>0?'+':''}{inr(net)}</T></View>}
+      {!compact&&<View style={[s.between,{paddingHorizontal:10,paddingVertical:8,borderRadius:8,backgroundColor:c.netFlow+'18',borderColor:c.netFlow+'45',borderWidth:1}]}>
+        <T size={12} tone="netFlow" weight="medium">Net flow</T><T size={17} weight="bold" tone="netFlow">{netAmount}</T>
+      </View>}
       {refunds>0&&<T size={11} tone="muted">Refunds received {inr(refunds)} · Net spending {inr(gross-refunds)}</T>}
     </Card>
   </View>;
@@ -80,52 +83,62 @@ export function CashFlow({entries,range,compact=false}:{entries:Entry[];range?:s
 type CategoryTotals=ReturnType<typeof summarize>['categories'];
 function SpendingChart({categories,ledger,open}:{categories:CategoryTotals;ledger:Ledger;open:(id:string)=>void}) {
   const c=useTheme();
-  const rows=Object.entries(categories).map(([id,value])=>({id,value,category:ledger.categories.find(x=>x.id===id)})).filter(x=>x.value!==0)
-    .sort((a,b)=>b.value-a.value);
-  const total=rows.reduce((sum,x)=>sum+Math.max(0,x.value),0);
-  const centerX=170,centerY=82,radius=56;
-  const point=(angle:number,distance:number)=>[centerX+Math.cos(angle)*distance,centerY+Math.sin(angle)*distance] as const;
+  const rows=Object.entries(categories).filter(([,value])=>value>0).sort((a,b)=>b[1]-a[1]);
+  const total=rows.reduce((sum,[,value])=>sum+value,0);
+  const width=360;
+  const centerX=width/2;
+  const radius=51;
   let position=-Math.PI/2;
-  const wedges=rows.filter(row=>row.value>0).map(row=>{
-    const angle=(row.value/total)*2*Math.PI;
-    const [x,y]=point(position,radius);
-    const [endX,endY]=point(position+Math.min(angle,2*Math.PI-.0001),radius);
-    const mid=position+angle/2;
+  const slices=rows.map(([id,value])=>{
+    const share=value/total;
+    const angle=share*2*Math.PI;
+    const start=position;
     position+=angle;
-    return {...row,share:row.value/total,mid,d:`M ${centerX} ${centerY} L ${x} ${y} A ${radius} ${radius} 0 ${angle>Math.PI?1:0} 1 ${endX} ${endY} Z`};
+    const mid=start+angle/2;
+    const category=ledger.categories.find(x=>x.id===id);
+    return {id,value,share,start,angle,mid,name:category?.name??'Other',color:category?.color??c.copper};
   });
-  const top=wedges.slice(0,5);
-  const callouts=[false,true].flatMap(right=>top.filter(row=>(Math.cos(row.mid)>=0)===right)
-    .sort((a,b)=>Math.sin(a.mid)-Math.sin(b.mid)).map((row,index,side)=>({...row,right,y:side.length===1?centerY:29+index*106/(side.length-1)})));
+  const sides=[false,true].map(right=>slices.filter(row=>(Math.cos(row.mid)>=0)===right)
+    .sort((a,b)=>Math.sin(a.mid)-Math.sin(b.mid)));
+  const height=Math.max(170,Math.max(...sides.map(side=>side.length))*30+26);
+  const centerY=height/2;
+  const point=(angle:number)=>[centerX+Math.cos(angle)*radius,centerY+Math.sin(angle)*radius] as const;
+  const callouts=sides.flatMap((side,sideIndex)=>side.map((row,index)=>({
+    ...row,right:sideIndex===1,y:side.length===1?centerY:24+index*(height-48)/(side.length-1),
+  })));
   return <Card style={{overflow:'hidden'}}>
-    <View style={{paddingHorizontal:18,paddingTop:17,gap:4}}>
-      <T size={16} weight="bold">Where your money went</T><T size={11} tone="muted">Net spending by category</T>
+    <View style={{paddingHorizontal:18,paddingTop:17}}>
+      <T size={16} weight="bold">Where your money went</T>
     </View>
-    {total>0&&<View style={{width:'100%',aspectRatio:2}}>
-      <Svg width="100%" height="100%" viewBox="0 0 340 164">
-        {wedges.map(row=><Path key={row.id} d={row.d} fill={row.category?.color??c.copper} stroke={c.surface} strokeWidth={1.2} onPress={()=>open(row.id)}/>)}
+    {total>0?<View style={{width:'100%',maxWidth:460,alignSelf:'center',aspectRatio:width/height}}>
+      <Svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`}>
+        {slices.map(row=>{
+          if(slices.length===1)return <Circle key={row.id} cx={centerX} cy={centerY} r={radius} fill={row.color} onPress={()=>open(row.id)}/>;
+          const [x,y]=point(row.start);
+          const [endX,endY]=point(row.start+row.angle);
+          return <Path key={row.id} d={`M ${centerX} ${centerY} L ${x} ${y} A ${radius} ${radius} 0 ${row.angle>Math.PI?1:0} 1 ${endX} ${endY} Z`}
+            fill={row.color} stroke={c.surface} strokeWidth={1.2} onPress={()=>open(row.id)}/>;
+        })}
         {callouts.map(row=>{
-          const color=row.category?.color??c.copper;
-          const [x,y]=point(row.mid,radius);
-          const elbow=row.right?237:103;const stop=row.right?252:88;
-          return <React.Fragment key={row.id}>
-            <Path d={`M ${x} ${y} L ${elbow} ${row.y} L ${stop} ${row.y}`} fill="none" stroke={color} strokeWidth={1.2}/>
-            <SvgText x={row.right?257:83} y={row.y-2} fill={c.text} fontSize={10} textAnchor={row.right?'start':'end'} onPress={()=>open(row.id)}>
-              {(row.category?.name??'Other').slice(0,13)}
-            </SvgText>
-            <SvgText x={row.right?257:83} y={row.y+11} fill={color} fontSize={10} textAnchor={row.right?'start':'end'}>{Math.round(row.share*100)}%</SvgText>
-          </React.Fragment>;
+          const [x,y]=point(row.mid);
+          const elbow=row.right?236:124;
+          const stop=row.right?249:111;
+          return <Path key={row.id} d={`M ${x} ${y} L ${elbow} ${row.y} L ${stop} ${row.y}`} fill="none" stroke={row.color} strokeWidth={1.2}/>;
         })}
       </Svg>
-    </View>}
-    {!rows.length&&<Empty title="No spending in this period" detail="Expenses in the selected range will appear here."/>}
-    <View style={{paddingHorizontal:17,paddingBottom:11}}>
-      {rows.map((row,i)=><Pressable accessibilityRole="button" accessibilityLabel={`View ${row.category?.name??'category'} transactions`} key={row.id} onPress={()=>open(row.id)}
-        style={({hovered}:{hovered?:boolean;pressed:boolean})=>[s.between,{paddingVertical:9,borderTopWidth:i?1:0,borderTopColor:c.border,backgroundColor:hovered?c.raised:'transparent'}]}>
-        <View style={s.row}><View style={{width:8,height:8,borderRadius:3,backgroundColor:row.category?.color??c.copper}}/><T size={12}>{row.category?.name??'Other'}</T></View>
-        <View style={s.row}><T size={12} weight="bold">{inr(row.value)}</T><ArrowRight size={12} color={c.dim}/></View>
-      </Pressable>)}
-    </View>
+      {callouts.map(row=>{
+        const percentage=Math.round(row.share*100);
+        const amount=inr(row.value);
+        return <Pressable key={row.id} accessibilityRole="button" accessibilityLabel={`${row.name} (${percentage}%), ${amount}. View transactions`} onPress={()=>open(row.id)}
+          style={{position:'absolute',top:`${row.y/height*100}%`,left:row.right?'70.6%':'1%',width:'28.4%',minHeight:31,paddingHorizontal:1,
+            transform:[{translateY:-16}],alignItems:row.right?'flex-start':'flex-end',justifyContent:'center'}}>
+          <View style={{flexDirection:'row',gap:3,maxWidth:'100%'}}>
+            <T size={10} lines={1} style={{flexShrink:1}}>{row.name}</T><T size={10}>({percentage}%)</T>
+          </View>
+          <T size={12} weight="bold">{amount}</T>
+        </Pressable>;
+      })}
+    </View>:<Empty title="No spending to chart" detail="Categories with positive net spending in this period will appear here."/>}
   </Card>;
 }
 export function Dashboard({ledger,masked,toggle,openEntry,viewAll,add}:{ledger:Ledger;masked:boolean;toggle:()=>void;openEntry:(id:string)=>void;viewAll:()=>void;add:()=>void}) {

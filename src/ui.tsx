@@ -8,16 +8,16 @@ import {ArrowDownLeft,ArrowUpRight,ArrowLeftRight,CalendarDays,ChevronRight,Circ
 import {dateLabel,today,validDate,type Entry} from '../shared/ledger';
 
 export const dark={bg:'#111315',side:'#151719',surface:'#191C20',raised:'#21252B',border:'#2B3037',edge:'#373B43',
-  text:'#F3EFEA',muted:'#A2A7B0',dim:'#858B95',accent:'#FFB596',copper:'#D9825B',teal:'#6FD7D2',coral:'#FFB4AB',ink:'#25140D'};
+  text:'#F3EFEA',muted:'#A2A7B0',dim:'#858B95',accent:'#FFB596',copper:'#D9825B',teal:'#6FD7D2',coral:'#FFB4AB',netFlow:'#C5B3FF',ink:'#25140D'};
 export const light={bg:'#F5F3F0',side:'#F0EDE8',surface:'#FFFEFC',raised:'#F1EFED',border:'#E2DCD5',edge:'#CFC7BE',
-  text:'#211C18',muted:'#615B55',dim:'#6C655E',accent:'#8F4224',copper:'#DF9473',teal:'#006E69',coral:'#9D352D',ink:'#25140D'};
+  text:'#211C18',muted:'#615B55',dim:'#6C655E',accent:'#8F4224',copper:'#DF9473',teal:'#006E69',coral:'#9D352D',netFlow:'#61429F',ink:'#25140D'};
 export const Theme=createContext(dark);
 export const LedgerCovered=createContext(false);
 export const useTheme=()=>useContext(Theme);
 export const useWide=()=>useWindowDimensions().width>=960;
 export const useMedium=()=>useWindowDimensions().width>=710;
 export const font={regular:'Geist',medium:'GeistMedium',bold:'GeistBold',display:'SpaceBold',mono:'GeistMono'};
-type Tone='text'|'muted'|'dim'|'accent'|'teal'|'coral'|'ink';
+type Tone='text'|'muted'|'dim'|'accent'|'teal'|'coral'|'netFlow'|'ink';
 export function T({children,size=14,tone='text',weight='regular',style,lines}:{children:React.ReactNode;size?:number;tone?:Tone;weight?:keyof typeof font;style?:TextStyle;lines?:number}) {
   const theme=useTheme();
   return <Text numberOfLines={lines} style={[{color:theme[tone],fontSize:size,fontFamily:font[weight],lineHeight:Math.ceil(size*1.25)},style]}>{children}</Text>;
