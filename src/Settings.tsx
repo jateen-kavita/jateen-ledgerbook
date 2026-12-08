@@ -1,11 +1,11 @@
 import React,{useEffect,useState} from 'react';
 import {Platform,Pressable,Switch,View} from 'react-native';
-import {ChevronRight,Download,Plus} from 'lucide-react-native';
+import {ArrowLeft,ChevronRight,Download,Plus} from 'lucide-react-native';
 import {today,validDate,type Category,type Filters,type Ledger,type Method} from '../shared/ledger';
 import {PinPad} from './Auth';
 import {errorText} from './client';
-import {biometricAvailable,type LedgerSession} from './session';
-import {Button,Card,Chip,DateField,Field,Label,Notice,Segments,Sheet,T,s,useTheme} from './ui';
+import {biometricAvailable,faceIdRequiresNativeBuild,type LedgerSession} from './session';
+import {Button,Card,Chip,DateField,Field,FullScreen,IconButton,Label,Notice,Segments,Sheet,T,s,useTheme} from './ui';
 
 type Dialog='relock'|'default'|'categories'|'methods'|'password'|'codes'|'export'|'signout'|'pin'|null;
 const relockTimes=[{value:0,label:'Immediately'},{value:30,label:'After 30 seconds'},{value:60,label:'After 1 minute'},{value:300,label:'After 5 minutes'},{value:-1,label:'Manual only'}];
@@ -50,36 +50,8 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
   const choices:Record<Exclude<Dialog,null>,string>={relock:'Automatic relock',default:'Default bank',categories:'Categories',methods:'Payment methods',password:'Change password',codes:'Recovery codes',export:'Export ledger',signout:'Sign out',pin:'Change app PIN'};
   const list=dialog==='categories'?ledger.categories:ledger.methods;
   const native=Platform.OS!=='web';
-  return <View style={{gap:17}}>
-    {!dialog&&error&&<Notice>{error}</Notice>}
-    {!dialog&&message&&<T tone="teal" size={13}>{message}</T>}
-    {section('Appearance',<View style={{padding:10,flexDirection:'row'}}>
-      <Segments items={[{key:'dark',label:'Dark'},{key:'light',label:'Light'},{key:'system',label:'System'}]} value={session.settings.theme}
-        onChange={theme=>void run(()=>session.updateSettings({theme}))}/>
-    </View>)}
-    {section('Security',<>
-      <Setting title="Change 4-digit PIN" detail={native?'Local verifier with retry delay':'Available in the installed app'} disabled={!native} onPress={()=>open('pin')}/>
-      <Setting title={`${biometryName} unlock`} detail={bio?'Unlock using device biometrics':'Unavailable on this device'} toggle={session.settings.biometry} disabled={!bio||busy}
-        onPress={()=>void run(async()=>{if(session.settings.biometry)await session.updateSettings({biometry:false});else await session.enrollBiometric();})}/>
-      <Setting title="Relock timing" detail={native?relockTimes.find(x=>x.value===session.settings.relock)?.label??'Immediately':'Available in the installed app'} disabled={!native} onPress={()=>open('relock')}/>
-      {native&&<Setting title="Lock now" detail="Return to the unlock screen" onPress={session.lock}/>}
-      <Setting title="Change password" detail="Update your Ledgerbook account password" disabled={session.isDemo} onPress={()=>open('password')}/>
-      <Setting title="Recovery codes" detail="Generate one-time codes for password recovery" disabled={session.isDemo} onPress={()=>open('codes')}/>
-    </>)}
-    {section('Privacy',<>
-      <Setting title="Hide bank balances" detail="Mask balance amounts on Home and Accounts" toggle={session.settings.mask} disabled={busy} onPress={()=>void run(()=>session.updateSettings({mask:!session.settings.mask}))}/>
-      <Setting title="App switcher privacy" detail={native?'Cover ledger details when the app backgrounds':'Available in the installed app'} toggle={session.settings.privacy} disabled={!native||busy} onPress={()=>void run(()=>session.updateSettings({privacy:!session.settings.privacy}))}/>
-    </>)}
-    {section('Preferences',<>
-      <Setting title="Default bank" detail={selected?.name??'Choose a bank for Quick Entry'} onPress={()=>open('default')}/>
-      <Setting title="Categories" detail="Manage spending and income categories" onPress={()=>open('categories')}/>
-      <Setting title="Payment methods" detail="Manage bank, card, and cash methods" onPress={()=>open('methods')}/>
-    </>)}
-    {section('Data & backup',<>
-      <Setting title="Export CSV" detail="Download transactions for a selected date range" onPress={()=>open('export')}/>
-      <Setting title="Sign out" detail="End your session on this device" onPress={()=>open('signout')}/>
-    </>)}
-    {dialog&&<Sheet title={choices[dialog]} onClose={()=>{if(!busy)open(null);}}>
+  const closeDialog=()=>{if(!busy)open(null);};
+  const dialogContent=<>
       {dialog==='relock'&&<View style={s.wrap}>{relockTimes.map(time=><Chip key={time.value} label={time.label} selected={session.settings.relock===time.value} onPress={()=>void run(()=>session.updateSettings({relock:time.value}),undefined,true)}/>)}</View>}
       {dialog==='default'&&<View style={s.wrap}>{active.length?active.map(account=><Chip key={account.id} label={account.name} selected={selected?.id===account.id}
         onPress={()=>void run(async()=>{await session.client.call('preferences/default','POST',{id:account.id});await session.reload();},undefined,true)}/>):<T tone="muted">Add an active bank account first.</T>}</View>}
@@ -130,6 +102,39 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
       }}/>}
       {error&&<Notice>{error}</Notice>}
       {message&&<T tone="teal" size={13}>{message}</T>}
-    </Sheet>}
+  </>;
+  return <View style={{gap:17}}>
+    {!dialog&&error&&<Notice>{error}</Notice>}
+    {!dialog&&message&&<T tone="teal" size={13}>{message}</T>}
+    {section('Appearance',<View style={{padding:10,flexDirection:'row'}}>
+      <Segments items={[{key:'dark',label:'Dark'},{key:'light',label:'Light'},{key:'system',label:'System'}]} value={session.settings.theme}
+        onChange={theme=>void run(()=>session.updateSettings({theme}))}/>
+    </View>)}
+    {section('Security',<>
+      <Setting title="Change 4-digit PIN" detail={native?'Local verifier with retry delay':'Available in the installed app'} disabled={!native} onPress={()=>open('pin')}/>
+      <Setting title={`${biometryName} unlock`} detail={faceIdRequiresNativeBuild?'Requires an installed Ledgerbook build':bio?'Unlock using device biometrics':'Unavailable on this device'} toggle={session.settings.biometry} disabled={!bio||busy}
+        onPress={()=>void run(async()=>{if(session.settings.biometry)await session.updateSettings({biometry:false});else await session.enrollBiometric();})}/>
+      <Setting title="Relock timing" detail={native?relockTimes.find(x=>x.value===session.settings.relock)?.label??'Immediately':'Available in the installed app'} disabled={!native} onPress={()=>open('relock')}/>
+      {native&&<Setting title="Lock now" detail="Return to the unlock screen" onPress={session.lock}/>}
+      <Setting title="Change password" detail="Update your Ledgerbook account password" disabled={session.isDemo} onPress={()=>open('password')}/>
+      <Setting title="Recovery codes" detail="Generate one-time codes for password recovery" disabled={session.isDemo} onPress={()=>open('codes')}/>
+    </>)}
+    {section('Privacy',<>
+      <Setting title="Hide bank balances" detail="Mask balance amounts on Home and Accounts" toggle={session.settings.mask} disabled={busy} onPress={()=>void run(()=>session.updateSettings({mask:!session.settings.mask}))}/>
+      <Setting title="App switcher privacy" detail={native?'Cover ledger details when the app backgrounds':'Available in the installed app'} toggle={session.settings.privacy} disabled={!native||busy} onPress={()=>void run(()=>session.updateSettings({privacy:!session.settings.privacy}))}/>
+    </>)}
+    {section('Preferences',<>
+      <Setting title="Default bank" detail={selected?.name??'Choose a bank for Quick Entry'} onPress={()=>open('default')}/>
+      <Setting title="Categories" detail="Manage spending and income categories" onPress={()=>open('categories')}/>
+      <Setting title="Payment methods" detail="Manage bank, card, and cash methods" onPress={()=>open('methods')}/>
+    </>)}
+    {section('Data & backup',<>
+      <Setting title="Export CSV" detail="Download transactions for a selected date range" onPress={()=>open('export')}/>
+      <Setting title="Sign out" detail="End your session on this device" onPress={()=>open('signout')}/>
+    </>)}
+    {dialog==='categories'?<FullScreen onClose={closeDialog} header={
+      <View style={s.row}><IconButton icon={ArrowLeft} label="Back to Settings" onPress={closeDialog} quiet/>
+        <T size={24} weight="display">Categories</T></View>
+    }>{dialogContent}</FullScreen>:dialog&&<Sheet title={choices[dialog]} onClose={closeDialog}>{dialogContent}</Sheet>}
   </View>;
 }

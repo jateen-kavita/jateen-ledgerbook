@@ -65,7 +65,8 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
       if(!validDate(date)||date>today()){setError('Select a valid date through today.');return;}
       if(needsBank&&!bank){setError('Choose a bank for this transaction.');return;}
       if(kind==='transfer'&&(!destination||destination===bank)){setError('Choose two different banks.');return;}
-      const input:EntryInput={kind,amount,date,methodId:kind==='transfer'?null:method||null,
+      const methodId=kind==='credit'?(entry?.kind==='credit'?entry.methodId:null):kind==='transfer'?null:method||null;
+      const input:EntryInput={kind,amount,date,methodId,
         categoryId:kind==='transfer'||kind==='settlement'?null:linked?.categoryId??(category||null),
         accountId:bankShown?bank||null:null,destinationId:kind==='transfer'?destination:null,
         merchant,note,refundId:kind==='refund'?refund||null:null};
@@ -118,7 +119,7 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
       {!!merchant&&!!merchants.length&&<View style={[s.wrap,{justifyContent:'center'}]}>{merchants.map(name=><Chip key={name} label={name} onPress={()=>{if(!editLocked)setMerchant(name);}}/>)}</View>}
     </View>
     <View style={{gap:8}}>
-        {kind!=='transfer'&&<View style={{gap:7}}><Label>Payment method</Label><View style={s.wrap}>
+        {kind!=='transfer'&&kind!=='credit'&&<View style={{gap:7}}><Label>Payment method</Label><View style={s.wrap}>
           {ledger.methods.filter(x=>!x.archived||x.id===entry?.methodId).map(x=><Chip key={x.id} label={x.name} color={paymentColor(x.name,c)} selected={method===x.id} onPress={()=>{if(!editLocked)setMethod(x.id);}}/>)}
         </View></View>}
         {kind!=='transfer'&&kind!=='settlement'&&<View style={{gap:7}}><Label>Category</Label>

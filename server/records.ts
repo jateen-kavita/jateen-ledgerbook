@@ -64,7 +64,7 @@ export function entryInput(body:Record<string,unknown>,ledger:Ledger,previous?:E
   const type=kind as EntryInput['kind'];
   check(typeof amount==='number' && Number.isSafeInteger(amount) && amount>0 && amount<=maxPaise,'Enter an amount greater than zero with at most two decimals.');
   check(validDate(date) && date<=today(),'Choose a valid transaction date through today.');
-  const method=type==='transfer'?undefined:choice(ledger.methods,body.methodId,previous?.methodId,'Choose a payment method.');
+  const method=type==='transfer'?undefined:choice(ledger.methods,body.methodId,previous?.methodId,'Choose a payment method.',type==='credit');
   const needsBank=type==='transfer'||type==='credit'||type==='settlement'||(type==='debit'&&method?.kind==='bank');
   const account=type==='debit'&&!needsBank?undefined:choice(ledger.accounts,body.accountId,previous?.accountId,'Choose a funding or receiving bank.',!needsBank);
   const destination=type==='transfer'?choice(ledger.accounts,body.destinationId,previous?.destinationId,'Choose a receiving bank.'):undefined;

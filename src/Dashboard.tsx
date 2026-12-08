@@ -1,9 +1,9 @@
 import React,{useState} from 'react';
 import {Pressable,View} from 'react-native';
-import {ArrowDownLeft,ArrowRight,ArrowUpRight,CalendarDays,ChevronDown,ChevronUp,Eye,EyeOff,ReceiptText} from 'lucide-react-native';
+import {ArrowDownLeft,ArrowLeft,ArrowRight,ArrowUpRight,CalendarDays,ChevronDown,ChevronUp,Eye,EyeOff,ReceiptText} from 'lucide-react-native';
 import Svg,{Circle,Path} from 'react-native-svg';
 import {accountBalance,dateLabel,filterEntries,inr,kinds,periods,rangeFor,signedAmount,summarize,today,validDate,type Entry,type Ledger,type Period} from '../shared/ledger';
-import {Button,Card,Chip,DateField,Empty,IconButton,IconTile,Label,Notice,PaymentTag,Sheet,T,entryIcon,s,useMedium,useTheme} from './ui';
+import {Button,Card,Chip,DateField,Empty,FullScreen,IconButton,IconTile,Label,Notice,PaymentTag,Sheet,T,entryIcon,s,useMedium,useTheme} from './ui';
 
 const amountTone=(entry:Entry)=>entry.kind==='credit'||entry.kind==='refund'?'teal':entry.kind==='transfer'?'muted':'coral';
 export function EntryRow({entry,ledger,onPress,onLongPress,showDate=true,last=false}:{entry:Entry;ledger:Ledger;onPress:()=>void;onLongPress?:()=>void;showDate?:boolean;last?:boolean}) {
@@ -157,11 +157,7 @@ export function Dashboard({ledger,masked,toggle,openEntry,viewAll,add}:{ledger:L
   const {spending,categories}=summarize(entries);
   const recent=ledger.entries.slice(0,5);
   const detail=entries.filter(row=>row.categoryId===categoryId&&(row.kind==='debit'||row.kind==='refund'));
-  const subcategories=detail.reduce<Record<string,number>>((sum,row)=>{
-    const name=row.merchant||'Unspecified';
-    sum[name]=(sum[name]??0)+(row.kind==='refund'?-row.amount:row.amount);
-    return sum;
-  },{});
+  const closeCategory=()=>setCategoryId('');
   const recentList=<View style={{gap:8}}>
     <View style={s.between}>
       <T size={16} weight="bold">Recent transactions</T>
@@ -211,12 +207,15 @@ export function Dashboard({ledger,masked,toggle,openEntry,viewAll,add}:{ledger:L
       {dateError&&<Notice>{dateError}</Notice>}
       <Button kind="primary" onPress={()=>{if(!validDate(dates.start)||!validDate(dates.end)||dates.start>dates.end||dates.end>today()){setDateError('Enter an inclusive date range through today.');return;}setDateError('');setCustom(dates);setPeriod('Custom');setSelect(false);}}>Apply custom range</Button>
     </Sheet>}
-    {!!categoryId&&<Sheet title={ledger.categories.find(x=>x.id===categoryId)?.name??'Category details'} onClose={()=>setCategoryId('')}>
-      <T tone="muted" size={12}>{label}</T>
-      <Label>Merchants and subcategories</Label>
-      {Object.entries(subcategories).sort((a,b)=>b[1]-a[1]).map(([name,value])=><View style={s.between} key={name}><T>{name}</T><T weight="bold">{inr(value)}</T></View>)}
+    {!!categoryId&&<FullScreen onClose={closeCategory} header={<View style={[s.between,{gap:8,paddingVertical:4}]}>
+      <View style={[s.row,{flex:1,gap:8}]}><IconButton icon={ArrowLeft} label="Back to spending chart" onPress={closeCategory} quiet/>
+        <T size={24} weight="display" style={{flexShrink:1}}>{ledger.categories.find(x=>x.id===categoryId)?.name??'Category details'}</T>
+      </View>
+      <T size={22} weight="display" tone="netFlow" style={{textAlign:'right',flexShrink:1}}>{inr(categories[categoryId]??0,true)}</T>
+    </View>}>
+      <View style={[s.row,{gap:7,paddingVertical:6}]}><CalendarDays size={15} color={c.muted}/><T tone="muted" size={12} weight="mono">{label}</T></View>
       <Label>Transactions</Label>
-      <Card style={{overflow:'hidden'}}>{detail.map((entry,i)=><EntryRow key={entry.id} entry={entry} ledger={ledger} onPress={()=>{setCategoryId('');openEntry(entry.id);}} last={i===detail.length-1}/>)}</Card>
-    </Sheet>}
+      <Card style={{overflow:'hidden'}}>{detail.map((entry,i)=><EntryRow key={entry.id} entry={entry} ledger={ledger} onPress={()=>{closeCategory();openEntry(entry.id);}} last={i===detail.length-1}/>)}</Card>
+    </FullScreen>}
   </View>;
 }

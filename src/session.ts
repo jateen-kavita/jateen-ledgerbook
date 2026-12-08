@@ -1,23 +1,31 @@
 import {useEffect,useRef,useState} from 'react';
 import {AppState,Platform} from 'react-native';
 import * as Crypto from 'expo-crypto';
+import Constants,{ExecutionEnvironment} from 'expo-constants';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as ScreenCapture from 'expo-screen-capture';
-import {browserDemo,errorText,LedgerClient,setWebDemoStorage,readSecure,type Session,writeSecure} from './client';
+import {browserDemo,errorText,LedgerClient,origin,setWebDemoStorage,readSecure,type Session,writeSecure} from './client';
 import type {Ledger} from '../shared/ledger';
 
 export type DeviceSettings={theme:'dark'|'light'|'system';mask:boolean;relock:number;biometry:boolean;privacy:boolean};
 const defaults:DeviceSettings={theme:'dark',mask:false,relock:0,biometry:false,privacy:true};
 export type DevicePin={salt:string;hash:string;tries:number;until:number};
+export const faceIdRequiresNativeBuild=Platform.OS==='ios'&&Constants.executionEnvironment===ExecutionEnvironment.StoreClient;
 type Stage='initial'|'sign-in'|'setup'|'lock'|'active';
-const STORAGE='ledgerbook.session.v1';
+const LEGACY_STORAGE='ledgerbook.session.v1';
+const STORAGE='ledgerbook.session.v2.'+origin.replace(/[^A-Za-z0-9._-]/g,'_');
+type StoredSession={refresh:string;userId:string;demo?:boolean};
 const configKey=(id:string)=>'ledgerbook.preferences.'+id;
 const pinKey=(id:string)=>'ledgerbook.pin.'+id;
 const decode=<T,>(value:string|null,fallback:T):T=>{try{return value?JSON.parse(value):fallback;}catch{return fallback;}};
 const salted=(salt:string,pin:string)=>Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256,salt+':'+pin);
 export async function biometricAvailable() {
-  if(Platform.OS==='web')return false;
+  if(Platform.OS==='web'||faceIdRequiresNativeBuild)return false;
   try {
+    if(Platform.OS==='ios'){
+      const types=await LocalAuthentication.supportedAuthenticationTypesAsync();
+      if(!types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION))return false;
+    }
     return await LocalAuthentication.hasHardwareAsync() && await LocalAuthentication.isEnrolledAsync()
       && (await LocalAuthentication.getEnrolledLevelAsync())>=LocalAuthentication.SecurityLevel.BIOMETRIC_WEAK;
   }catch{return false;}
@@ -70,7 +78,7 @@ export function useLedgerSession(){
       if(sequence===loader.current)setLoadError(errorText(error));
     }
   }
-  async function activate(session:Session,demo:boolean,fromStorage=false,reset=false){
+  async function activate(session:Session,demo:boolean,reset=false){
     client.set(session);setIdentity(session.userId);setIsDemo(demo);
     if(browserDemo)globalThis.sessionStorage?.setItem('ledgerbook.demo',demo?'1':'0');
     await writeSecure(STORAGE,JSON.stringify({refresh:session.refresh,userId:session.userId,demo}));
@@ -81,8 +89,7 @@ export function useLedgerSession(){
     setPinRecord(savedPin);pinRef.current=savedPin;
     if(Platform.OS==='web'){
       setStage('active');await reload();
-    }else setStage(savedPin?(fromStorage?'lock':'active'):'setup');
-    if(Platform.OS!=='web'&&savedPin&&!fromStorage)await reload();
+    }else setStage(savedPin?'lock':'setup');
   }
   async function demo(){
     const session=await client.call<Session>('auth/demo','POST',{},false);
@@ -95,7 +102,15 @@ export function useLedgerSession(){
         const health=await client.call<{demo:boolean}>('health','GET',undefined,false);
         setPreviewAvailable(health.demo);setWebDemoStorage(health.demo);
       }
-      const saved=decode<{refresh:string;userId:string;demo?:boolean}|null>(await readSecure(STORAGE),null);
+      let saved=decode<StoredSession|null>(await readSecure(STORAGE),null);
+      if(!saved&&(browserDemo||process.env.EXPO_PUBLIC_SAMPLE_PREVIEW==='1')){
+        const legacy=decode<StoredSession|null>(await readSecure(LEGACY_STORAGE),null);
+        if(legacy?.demo){
+          saved=legacy;
+          await writeSecure(STORAGE,JSON.stringify(legacy));
+          await writeSecure(LEGACY_STORAGE,null);
+        }
+      }
       if(saved?.refresh){
         client.refresh=saved.refresh;setIdentity(saved.userId);setIsDemo(!!saved.demo);
         if(Platform.OS!=='web'){
@@ -106,7 +121,7 @@ export function useLedgerSession(){
           }
         }
         const session=await client.renew();
-        await activate(session,!!saved.demo,true);
+        await activate(session,!!saved.demo);
         return;
       }
       if(browserDemo && globalThis.sessionStorage?.getItem('ledgerbook.signedout')!=='1' && (await client.call<{demo:boolean}>('health','GET',undefined,false)).demo){await demo();return;}
@@ -146,7 +161,7 @@ export function useLedgerSession(){
     setBusy(true);setAuthError('');
     try {
       const session=await client.call<Session>('auth/sign-in','POST',{username,password},false);
-      await activate(session,false,false,reset);
+      await activate(session,false,reset);
     }catch(error){setAuthError(errorText(error));}finally{setBusy(false);}
   }
   async function loadDemo(){
@@ -194,6 +209,7 @@ export function useLedgerSession(){
     if(await verifyPin(value)){setStage('active');await reload();}
   }
   async function useBiometric(){
+    if(biometricActive.current)return false;
     biometricActive.current=true;
     try{return await authenticateBiometric();}finally{biometricActive.current=false;}
   }

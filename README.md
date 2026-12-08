@@ -13,11 +13,17 @@ To preview against a deployed staging API instead, set `EXPO_PUBLIC_API_URL` to 
 ## Staging and production
 
 1. Use isolated Neon databases and Netlify sites for staging and production. Keep deploy previews away from production credentials.
-2. Set `DATABASE_URL_UNPOOLED` for the intended database in the local environment. Run `npm run provision -- --migrate-only`. To provision the initial private username/password, also set `LEDGERBOOK_USERNAME` and `LEDGERBOOK_PASSWORD` locally and run `npm run provision`. A database with an existing user requires an explicit operator decision before creating another account.
+2. Set `DATABASE_URL_UNPOOLED` for the intended database in the local environment. Run `npm run provision -- --migrate-only`. To provision a private account, set `LEDGERBOOK_USERNAME` to a username or email address and enter a 12–128 character `LEDGERBOOK_PASSWORD` in the local environment before running `npm run provision`. Provisioning accepts one private account per environment.
 3. Set the pooled `DATABASE_URL` as a server-side Functions environment variable for the intended Netlify site. Deploy the repo using `netlify.toml`. Confirm `GET /v1/health`, then connect Expo Go using the staging site origin.
 4. On staging, verify PIN and first-bank setup, a Food debit with a merchant, credit, transfer, refund and card settlement, category drill-down, edit/delete, CSV and receipt sharing, reconnect/retry, sign-out and fresh sign-in. Verify recovery with a disposable staging account. Complete this pass before using a production ledger.
 
 API sessions use short-lived opaque access tokens and rotating refresh tokens backed by hashed database records. The mobile app uses SecureStore for the refresh token, PIN verifier, retries and app-lock preferences. The PIN unlocks a device session. Username and password authenticate the cloud account.
+
+## iPhone Face ID
+
+Expo Go supports Ledgerbook’s PIN. Test Face ID with a signed internal build on an iPhone that already has Face ID enrolled. After linking the project in EAS and registering the device for internal distribution, set the HTTPS API origin as `EXPO_PUBLIC_API_URL` in the EAS preview environment and run `eas build --platform ios --profile preview`. Apple signing requires an authorized signing team.
+
+After first sign-in, set a PIN and choose **Enable Face ID**. Face ID prompts when the app locks, and the PIN remains available if you cancel or Face ID fails.
 
 ## Recovery and maintenance
 

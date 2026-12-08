@@ -1,6 +1,6 @@
-import React,{createContext,useContext,useState} from 'react';
+import React,{createContext,useContext,useEffect,useRef,useState} from 'react';
 import type {StyleProp} from 'react-native';
-import {ActivityIndicator,Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions,type TextStyle,type ViewStyle} from 'react-native';
+import {ActivityIndicator,Modal,PanResponder,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions,type TextStyle,type ViewProps,type ViewStyle} from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {LinearGradient} from 'expo-linear-gradient';
@@ -84,6 +84,42 @@ export function Chip({label,selected,onPress,icon:Icon,color}:{label:string;sele
     {Icon&&<Icon size={14} color={selected?accent:c.muted}/>}<T size={12} style={selected?{color:accent}:undefined} tone="muted" weight="medium">{label}</T>
   </Pressable>;
 }
+export function EdgeBack({onBack,enabled=true}:{onBack:()=>void;enabled?:boolean}) {
+  const action=useRef({onBack,enabled});
+  const pointer=useRef<{id:number;x:number;y:number}|null>(null);
+  useEffect(()=>{action.current={onBack,enabled};},[onBack,enabled]);
+  const finish=(x:number,y:number)=>{
+    if(action.current.enabled&&x>=72&&x>Math.abs(y)*1.4)action.current.onBack();
+  };
+  const [responder]=useState(()=>PanResponder.create({
+    onStartShouldSetPanResponder:()=>action.current.enabled,
+    onPanResponderRelease:(_,gesture)=>finish(gesture.dx,gesture.dy),
+    onPanResponderTerminationRequest:()=>true,
+  }));
+  if(!enabled)return null;
+  type PointerEvent=Parameters<NonNullable<ViewProps['onPointerDown']>>[0];
+  const events=Platform.OS==='web'?{
+    onPointerDown:(event:PointerEvent)=>{
+      const {button,pointerId,clientX,clientY}=event.nativeEvent;
+      if(button!==0||pointer.current)return;
+      pointer.current={id:pointerId,x:clientX,y:clientY};
+      (event.currentTarget as unknown as HTMLElement).setPointerCapture(pointerId);
+    },
+    onPointerUp:(event:PointerEvent)=>{
+      const {pointerId,clientX,clientY}=event.nativeEvent;
+      const start=pointer.current;
+      if(start?.id!==pointerId)return;
+      pointer.current=null;
+      finish(clientX-start.x,clientY-start.y);
+    },
+    onLostPointerCapture:()=>{pointer.current=null;},
+    onPointerCancel:()=>{pointer.current=null;},
+  }:responder.panHandlers;
+  const webStyle=Platform.OS==='web'?{touchAction:'pan-y',userSelect:'none'} as unknown as ViewStyle:undefined;
+  return <View {...events} accessible={false} importantForAccessibility="no" style={[
+    {position:'absolute',left:0,top:0,bottom:0,width:14,zIndex:5},webStyle,
+  ]}/>;
+}
 export function FullScreen({children,onClose,header,footer,scrollEnabled=true}:{children:React.ReactNode;onClose:()=>void;header?:React.ReactNode;footer?:React.ReactNode;scrollEnabled?:boolean}) {
   const c=useTheme();
   const covered=useContext(LedgerCovered);
@@ -94,6 +130,7 @@ export function FullScreen({children,onClose,header,footer,scrollEnabled=true}:{
         {header&&<View style={{width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingVertical:8}}>{header}</View>}
         <ScrollView scrollEnabled={scrollEnabled} keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingTop:8,paddingBottom:inset.bottom+(footer?75:16),gap:8}}>{children}</ScrollView>
         {footer}
+        <EdgeBack onBack={onClose} enabled={!covered&&scrollEnabled}/>
       </View>
       {covered&&<View style={[StyleSheet.absoluteFill,{backgroundColor:c.bg,alignItems:'center',justifyContent:'center',gap:12}]}>
         <ShieldCheck size={34} color={c.accent}/><T weight="display" size={22}>Ledgerbook</T>
@@ -128,11 +165,12 @@ export function Sheet({title,children,onClose,wide=false}:{title:string;children
   return <Modal visible animationType="none" transparent onRequestClose={onClose}>
     <View style={{flex:1,backgroundColor:'#000A',justifyContent:desktop?'center':'flex-end',alignItems:'center',padding:desktop?24:0}}>
       <Pressable accessibilityLabel="Dismiss dialog" style={StyleSheet.absoluteFill} onPress={onClose}/>
-      <View accessibilityViewIsModal style={{width:'100%',maxWidth:wide?700:510,maxHeight:desktop?'94%':'94%',backgroundColor:c.bg,borderColor:c.border,borderWidth:1,borderRadius:desktop?20:24,overflow:'hidden'}}>
+      <View accessibilityViewIsModal style={{width:'100%',maxWidth:wide?700:510,maxHeight:'94%',backgroundColor:c.bg,borderColor:c.border,borderWidth:1,borderRadius:desktop?20:24,overflow:'hidden'}}>
         <View style={[s.between,{paddingHorizontal:20,paddingTop:13,paddingBottom:13,borderBottomWidth:1,borderBottomColor:c.border}]}>
           <T size={23} weight="display">{title}</T><IconButton icon={X} label="Close" onPress={onClose}/>
         </View>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,paddingBottom:28,gap:16}}>{children}</ScrollView>
+        <EdgeBack onBack={onClose} enabled={!desktop}/>
       </View>
     </View>
   </Modal>;

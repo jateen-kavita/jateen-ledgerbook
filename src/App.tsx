@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {AppState,Platform,Pressable,RefreshControl,ScrollView,StyleSheet,View,useColorScheme} from 'react-native';
 import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {StatusBar} from 'expo-status-bar';
@@ -16,7 +16,7 @@ import {exportCsv,Receipt,Saved} from './Receipt';
 import {Settings} from './Settings';
 import {useLedgerSession} from './session';
 import {errorText} from './client';
-import {Busy,Button,IconButton,LedgerCovered,Notice,PageHeading,T,Theme,dark,light,s,useTheme,useWide} from './ui';
+import {Busy,Button,EdgeBack,IconButton,LedgerCovered,Notice,PageHeading,T,Theme,dark,light,s,useTheme,useWide} from './ui';
 
 const tabs=[
   {key:'home',label:'Home',icon:House},
@@ -88,6 +88,7 @@ export default function App(){
   const [resetPin,setResetPin]=useState(false);
   const [exportError,setExportError]=useState('');
   const [refreshing,setRefreshing]=useState(false);
+  const history=useRef<Tab[]>([]);
   const first=!!session.ledger&&!session.ledger.accounts.length&&!session.isDemo;
   const actual=first&&tab==='home'?'accounts':tab;
   const wide=useWide();
@@ -105,7 +106,13 @@ export default function App(){
   },[session.stage,session.settings.relock]);
   const go=(next:Tab)=>{
     if(next===tab)return;
+    history.current.push(tab);
     setExportError('');router.setParams({tab:next});
+  };
+  const goBack=()=>{
+    const previous=history.current.pop()??'home';
+    setExportError('');
+    router.setParams({tab:previous});
   };
   async function refresh(){
     setRefreshing(true);
@@ -163,6 +170,7 @@ export default function App(){
           {ledger&&overlay?.type==='receipt'&&<Receipt key={overlay.id} id={overlay.id} actions={overlay.actions} client={session.client} ledger={ledger}
             navigation={!wide?<BottomBar active={actual} go={next=>{setOverlay(null);go(next);}} add={add} disabled={!!session.loadError}/>:undefined}
             onClose={()=>setOverlay(null)} onEdit={entry=>setOverlay({type:'entry',entry})} onDelete={()=>{setOverlay(null);void session.reload();}}/>}
+          <EdgeBack onBack={goBack} enabled={!wide&&!overlay&&!session.covered&&(tab!=='home'||history.current.length>0)}/>
         </View>
       </View>}
       {session.covered&&<View style={[StyleSheet.absoluteFill,{backgroundColor:c.bg,alignItems:'center',justifyContent:'center',gap:12}]}>

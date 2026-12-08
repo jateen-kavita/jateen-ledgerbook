@@ -16,7 +16,7 @@ const bodyFor=async(req:Request)=>{
   } catch {throw new RequestError(400,'Invalid request body.');}
 };
 const password=(value:unknown)=>{check(typeof value==='string' && value.length>=12 && value.length<=128,'Use a password between 12 and 128 characters.');return value;};
-const usernameFor=(value:unknown)=>text(value,40,1).toLowerCase();
+const usernameFor=(value:unknown)=>text(value,254,1).toLowerCase();
 const requestIp=(req:Request)=>req.headers.get('x-local-ip')||'unknown';
 function queryFilters(url:URL):Filters {
   const values:Filters = {};

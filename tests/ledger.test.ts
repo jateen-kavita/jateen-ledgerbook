@@ -25,7 +25,7 @@ test('Private API reconciles balances, guards edits and isolates sessions',async
     assert.equal(response.status,status, typeof result==='object'&&result?.error?result.error:path);
     return result as T;
   }
-  const credentials={username:'ledger-tester',password:'local-test-only-password'};
+  const credentials={username:'ledger-tester-private-account@example.test',password:'local-test-only-password'};
   await db.transaction(tx=>createPrivateUser(tx,credentials.username,credentials.password));
   await db.transaction(tx=>createPrivateUser(tx,'different-user',credentials.password));
   const login=await request<{refresh:string;access:string}>('auth/sign-in','POST',credentials);
@@ -60,6 +60,12 @@ test('Private API reconciles balances, guards edits and isolates sessions',async
   const filtered=filterEntries(ledger,{start:date,end:date});
   assert.equal(summarize(filtered).spending,88900);
   assert.equal(summarize(filtered).gross,98900);
+  const salary=initial.categories.find(c=>c.name==='Salary')!.id;
+  const credit=await add({kind:'credit',amount:50000,categoryId:salary,methodId:null,merchant:'Test income'});
+  assert.equal(credit.methodId,null);
+  assert.equal(credit.accountId,a.id);
+  assert.equal(summarize((await call<Ledger>('ledger')).entries).income,50000);
+  await call('entries/'+credit.id,'DELETE',{version:credit.version});
   assert.equal(summarize(ledger.entries.filter(x=>x.kind==='refund')).spending,-10000);
   const page=await call<{total:number;summary:{spending:number}}>('entries?start='+date+'&end='+date+'&search=Swiggy');
   assert.equal(page.total,2);
