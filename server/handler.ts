@@ -1,5 +1,5 @@
 import {randomUUID,randomBytes} from 'node:crypto';
-import {accountBalance,colors,filterEntries,summarize,validDate,today,type EntryInput,type Filters} from '../shared/ledger';
+import {accountBalance,cardActivity,colors,filterEntries,isCreditCardMethod,maxPaise,summarize,validDate,today,type EntryInput,type Filters} from '../shared/ledger';
 import type {Database,Query} from './db';
 import {digest,session,throttle,verifyPassword,hashPassword,createPrivateUser} from './security';
 import {check,csv,entryInput,id,loadLedger,receipt,RequestError,text,writeAccount,writeEntry} from './records';
@@ -119,11 +119,55 @@ export function handler(db:Database,{demo=false}:{demo?:boolean}={}) {
       }
       return json(await db.transaction(async tx=>{
         await tx.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[owner]);
+        if(resource==='entry-notes'&&action&&method==='PATCH') {
+          id(action);
+          const previous=await receipt(tx,owner,action);
+          check(previous.version===body.version,'This entry changed on another device. Reload it to continue.',409);
+          const note=text(body.note,500);
+          await tx.query('UPDATE entries SET note=$3,version=version+1,updated=now() WHERE owner=$1 AND id=$2',[owner,action,note]);
+          return receipt(tx,owner,action);
+        }
         if(resource==='accounts') {
           if(method==='POST'&&!action) return writeAccount(tx,owner,body);
           if(method==='PATCH'&&action){id(action);return writeAccount(tx,owner,body,action);}
         }
         if(resource==='preferences' && method==='POST') {
+          if(action==='order') {
+            const {list,kind,neighborId,direction}=body;
+            id(body.id);
+            id(neighborId);
+            check(list==='categories'||list==='methods','Choose a valid preference list.');
+            check(list==='methods'||kind==='debit'||kind==='credit','Choose a category type.');
+            check(direction===-1||direction===1,'Choose a move direction.');
+            const {rows}=await tx.query<{id:string}>(`SELECT id FROM ${list} WHERE owner=$1 AND NOT archived
+              AND ($2::text IS NULL OR kind=$2) ORDER BY ordering,name,id`,[owner,list==='categories'?kind:null]);
+            const ordered=rows.map(row=>row.id);
+            const from=ordered.indexOf(body.id), to=ordered.indexOf(neighborId);
+            check(from>=0&&to>=0&&to-from===direction,'The list has changed. Reload it and try again.',409);
+            [ordered[from],ordered[to]]=[ordered[to],ordered[from]];
+            await tx.query(`UPDATE ${list} AS target SET ordering=new_order.sequence::int
+              FROM unnest($2::uuid[]) WITH ORDINALITY AS new_order(id,sequence)
+              WHERE target.owner=$1 AND target.id=new_order.id`,[owner,ordered]);
+            return {ok:true};
+          }
+          if(action==='card') {
+            id(body.id);
+            const {limit,consumed,billingDay,version}=body;
+            check(typeof limit==='number'&&Number.isSafeInteger(limit)&&limit>0&&limit<=maxPaise,'Enter a credit limit greater than zero.');
+            check(typeof consumed==='number'&&Number.isSafeInteger(consumed)&&consumed>=0&&consumed<=maxPaise,'Enter a valid consumed amount.');
+            check(billingDay===null||(typeof billingDay==='number'&&Number.isInteger(billingDay)&&billingDay>=1&&billingDay<=31),'Choose a billing day from 1 to 31.');
+            check(typeof version==='number'&&Number.isSafeInteger(version)&&version>=0,'Invalid credit card version.');
+            const ledger=await loadLedger(tx,owner);
+            const method=ledger.methods.find(item=>item.id===body.id);
+            check(method&&!method.archived&&isCreditCardMethod(method)&&(method.card?.version??0)===version,
+              'The card is unavailable or has changed. Reopen it and try again.',409);
+            const activityAtSave=cardActivity(ledger.entries,method.id);
+            check(body.activitySnapshot===undefined||body.activitySnapshot===activityAtSave,
+              'New card activity was logged. Reopen the card before saving.',409);
+            const card={limit,consumed,billingDay,version:version+1,activityAtSave};
+            await tx.query('UPDATE methods SET card=$3::jsonb WHERE owner=$1 AND id=$2',[owner,method.id,JSON.stringify(card)]);
+            return {ok:true};
+          }
           if(action==='default') {
             id(body.id);
             check((await tx.query('SELECT id FROM accounts WHERE owner=$1 AND id=$2 AND NOT archived',[owner,body.id])).rows.length,'Choose an active bank.');
@@ -145,10 +189,12 @@ export function handler(db:Database,{demo=false}:{demo?:boolean}={}) {
             const values=[owner,randomUUID(),name,kind];
             if(table==='categories') {
               check(kind==='debit'||kind==='credit','Choose a category type.');
-              await tx.query('INSERT INTO categories(owner,id,name,kind,color,ordering) VALUES($1,$2,$3,$4,$5,99)',[...values,colors[Math.floor(Math.random()*colors.length)]]);
+              await tx.query(`INSERT INTO categories(owner,id,name,kind,color,ordering)
+                VALUES($1,$2,$3,$4,$5,(SELECT COALESCE(MAX(ordering),0)+1 FROM categories WHERE owner=$1 AND kind=$4))`,[...values,colors[Math.floor(Math.random()*colors.length)]]);
             } else {
               check(kind==='bank'||kind==='card'||kind==='cash','Choose a payment type.');
-              await tx.query('INSERT INTO methods(owner,id,name,kind,ordering) VALUES($1,$2,$3,$4,99)',values);
+              await tx.query(`INSERT INTO methods(owner,id,name,kind,ordering)
+                VALUES($1,$2,$3,$4,(SELECT COALESCE(MAX(ordering),0)+1 FROM methods WHERE owner=$1))`,values);
             }
           }
           return {ok:true};

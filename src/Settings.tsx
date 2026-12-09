@@ -1,14 +1,15 @@
 import React,{useEffect,useState} from 'react';
 import {Platform,Pressable,Switch,View} from 'react-native';
-import {ArrowLeft,ChevronRight,Download,Plus} from 'lucide-react-native';
-import {today,validDate,type Category,type Filters,type Ledger,type Method} from '../shared/ledger';
+import {ArrowDown,ArrowLeft,ArrowUp,ChevronRight,Download,Plus} from 'lucide-react-native';
+import {isDebitCardName,today,validDate,type Category,type Filters,type Ledger,type Method} from '../shared/ledger';
 import {PinPad} from './Auth';
-import {errorText} from './client';
+import {ApiError,errorText} from './client';
 import {biometricAvailable,faceIdRequiresNativeBuild,type LedgerSession} from './session';
 import {Button,Card,Chip,DateField,Field,FullScreen,IconButton,Label,Notice,Segments,Sheet,T,s,useTheme} from './ui';
 
 type Dialog='relock'|'default'|'categories'|'methods'|'password'|'codes'|'export'|'signout'|'pin'|null;
 const relockTimes=[{value:0,label:'Immediately'},{value:30,label:'After 30 seconds'},{value:60,label:'After 1 minute'},{value:300,label:'After 5 minutes'},{value:-1,label:'Manual only'}];
+const categoryGroups=[{label:'Spending',kind:'debit'},{label:'Income',kind:'credit'}] as const;
 function Setting({title,detail,onPress,toggle,disabled=false}:{title:string;detail:string;onPress:()=>void;toggle?:boolean;disabled?:boolean}){
   const c=useTheme();
   return <Pressable accessibilityRole={toggle===undefined?'button':'switch'} accessibilityState={{disabled,...(toggle===undefined?{}:{checked:toggle})}} accessibilityLabel={title}
@@ -49,22 +50,53 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
   const section=(title:string,content:React.ReactNode)=><View style={{gap:8}}><Label>{title}</Label><Card style={{overflow:'hidden'}}>{content}</Card></View>;
   const choices:Record<Exclude<Dialog,null>,string>={relock:'Automatic relock',default:'Default bank',categories:'Categories',methods:'Payment methods',password:'Change password',codes:'Recovery codes',export:'Export ledger',signout:'Sign out',pin:'Change app PIN'};
   const list=dialog==='categories'?ledger.categories:ledger.methods;
+  const isOrderDialog=dialog==='categories'||dialog==='methods';
+  const groups=dialog==='categories'
+    ?categoryGroups.map(group=>({label:group.label,rows:ledger.categories.filter(row=>!row.archived&&row.kind===group.kind)}))
+    :[{label:'Display order',rows:ledger.methods.filter(row=>!row.archived)}];
   const native=Platform.OS!=='web';
   const closeDialog=()=>{if(!busy)open(null);};
+  function move(row:Category|Method,neighbor:Category|Method|undefined,direction:-1|1){
+    if(!neighbor)return;
+    void run(async()=>{
+      try{
+        await session.client.call('preferences/order','POST',{list:dialog,kind:row.kind,id:row.id,neighborId:neighbor.id,direction});
+      }catch(error){
+        if(error instanceof ApiError&&error.status===409)await session.reload();
+        throw error;
+      }
+      await session.reload();
+    });
+  }
+  function preferenceRow(row:Category|Method,previous?:Category|Method,next?:Category|Method){
+    const typeLabel=row.kind==='debit'?'Spending':row.kind==='credit'?'Income':isDebitCardName(row.name)?'Debit card'
+      :row.kind==='card'?'Credit card':row.kind==='bank'?'Bank':'Cash';
+    return <View key={row.id} style={[s.between,{gap:4,paddingVertical:5,borderBottomWidth:1,borderBottomColor:c.border}]}>
+      <View style={{flex:1,gap:3}}><T size={13} weight="bold">{row.name}</T><T size={11} tone="muted">{typeLabel}{row.archived?' · Archived':''}</T></View>
+      {!row.archived&&<>
+        <IconButton icon={ArrowUp} label={'Move '+row.name+' up'} onPress={()=>move(row,previous,-1)} disabled={busy||!previous} quiet/>
+        <IconButton icon={ArrowDown} label={'Move '+row.name+' down'} onPress={()=>move(row,next,1)} disabled={busy||!next} quiet/>
+      </>}
+      <Button kind="ghost" disabled={busy} onPress={()=>{setItem(row);setName(row.name);setType(row.kind);}}>Edit</Button>
+    </View>;
+  }
   const dialogContent=<>
       {dialog==='relock'&&<View style={s.wrap}>{relockTimes.map(time=><Chip key={time.value} label={time.label} selected={session.settings.relock===time.value} onPress={()=>void run(()=>session.updateSettings({relock:time.value}),undefined,true)}/>)}</View>}
       {dialog==='default'&&<View style={s.wrap}>{active.length?active.map(account=><Chip key={account.id} label={account.name} selected={selected?.id===account.id}
         onPress={()=>void run(async()=>{await session.client.call('preferences/default','POST',{id:account.id});await session.reload();},undefined,true)}/>):<T tone="muted">Add an active bank account first.</T>}</View>}
-      {(dialog==='categories'||dialog==='methods')&&<>
-        <View style={{gap:7}}>
-          {list.map(row=><View key={row.id} style={[s.between,{paddingVertical:5,borderBottomWidth:1,borderBottomColor:c.border}]}>
-            <View style={{flex:1,gap:4}}><T size={13} weight="bold">{row.name}</T><T size={11} tone="muted">{row.kind}{row.archived?' · Archived':''}</T></View>
-            <Button kind="ghost" onPress={()=>{setItem(row);setName(row.name);setType(row.kind);}}>Edit</Button>
-          </View>)}
-        </View>
+      {isOrderDialog&&<>
+        {error&&<Notice>{error}</Notice>}
+        <T size={12} tone="muted">Use the arrows to change the display order.</T>
+        {groups.map(group=><View key={group.label} style={{gap:4}}>
+          <Label>{group.label}</Label>
+          {group.rows.map((row,index)=>preferenceRow(row,group.rows[index-1],group.rows[index+1]))}
+        </View>)}
+        {list.some(row=>row.archived)&&<View style={{gap:4}}>
+          <Label>Archived</Label>{list.filter(row=>row.archived).map(row=>preferenceRow(row))}
+        </View>}
         <Label>{item?'Edit item':'Add item'}</Label>
         <Field label="Name" value={name} onChange={setName} maxLength={36} placeholder={dialog==='categories'?'e.g. Education':'e.g. Debit card'}/>
-        {!item&&<View style={s.wrap}>{(dialog==='categories'?[['debit','Spending'],['credit','Income']]:[['bank','Bank'],['card','Card'],['cash','Cash']]).map(([key,label])=><Chip key={key} label={label} selected={type===key} onPress={()=>setType(key)}/>)}</View>}
+        {!item&&<View style={s.wrap}>{(dialog==='categories'?[['debit','Spending'],['credit','Income']]:[['bank','Bank / debit card'],['card','Credit card'],['cash','Cash']]).map(([key,label])=><Chip key={key} label={label} selected={type===key} onPress={()=>setType(key)}/>)}</View>}
         <View style={s.wrap}><Button icon={Plus} kind="primary" disabled={busy||!name.trim()} onPress={()=>void run(async()=>{
           await session.client.call('preferences/'+dialog,'POST',{id:item?.id,name,kind:type,archived:item?.archived});
           await session.reload();setName('');setItem(null);
@@ -100,7 +132,7 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
         else if(step==='new'){setFirstPin(value);setStep('confirm');}
         else {if(firstPin!==value){setStep('new');throw new Error('The PINs did not match.');}await session.savePin(value);open(null);setMessage('PIN changed.');}
       }}/>}
-      {error&&<Notice>{error}</Notice>}
+      {!isOrderDialog&&error&&<Notice>{error}</Notice>}
       {message&&<T tone="teal" size={13}>{message}</T>}
   </>;
   return <View style={{gap:17}}>
@@ -120,7 +152,7 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
       <Setting title="Recovery codes" detail="Generate one-time codes for password recovery" disabled={session.isDemo} onPress={()=>open('codes')}/>
     </>)}
     {section('Privacy',<>
-      <Setting title="Hide bank balances" detail="Mask balance amounts on Home and Accounts" toggle={session.settings.mask} disabled={busy} onPress={()=>void run(()=>session.updateSettings({mask:!session.settings.mask}))}/>
+      <Setting title="Hide bank balances" detail="Open Accounts with bank balances hidden" toggle={session.settings.mask} disabled={busy} onPress={()=>void run(()=>session.updateSettings({mask:!session.settings.mask}))}/>
       <Setting title="App switcher privacy" detail={native?'Cover ledger details when the app backgrounds':'Available in the installed app'} toggle={session.settings.privacy} disabled={!native||busy} onPress={()=>void run(()=>session.updateSettings({privacy:!session.settings.privacy}))}/>
     </>)}
     {section('Preferences',<>

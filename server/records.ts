@@ -1,6 +1,6 @@
 import {randomUUID,randomBytes} from 'node:crypto';
 import type {Query} from './db';
-import {type Account,type Category,type Entry,type EntryInput,type Ledger,type Method,kinds,maxPaise,today,validDate} from '../shared/ledger';
+import {entryKindLabel,isBankPaymentMethod,type Account,type Category,type Entry,type EntryInput,type Ledger,type Method,kinds,maxPaise,today,validDate} from '../shared/ledger';
 
 export class RequestError extends Error {
   constructor(public status:number,message:string){super(message);}
@@ -22,8 +22,8 @@ const entryFields = `id,reference,version,kind,amount::float8,date::text,created
 export async function loadLedger(db:Query,owner:string):Promise<Ledger> {
   const [a,c,m,e,u] = await Promise.all([
     db.query<Account>('SELECT '+accountFields+' FROM accounts WHERE owner=$1 ORDER BY name,id',[owner]),
-    db.query<Category>('SELECT id,name,kind,color,archived FROM categories WHERE owner=$1 ORDER BY ordering,name',[owner]),
-    db.query<Method>('SELECT id,name,kind,archived FROM methods WHERE owner=$1 ORDER BY ordering,name',[owner]),
+    db.query<Category>('SELECT id,name,kind,color,archived FROM categories WHERE owner=$1 ORDER BY kind DESC,ordering,name,id',[owner]),
+    db.query<Method>('SELECT id,name,kind,archived,card FROM methods WHERE owner=$1 ORDER BY ordering,name,id',[owner]),
     db.query<Entry>('SELECT '+entryFields+' FROM entries WHERE owner=$1 AND deleted IS NULL ORDER BY date DESC,created DESC,id',[owner]),
     db.query('SELECT default_id FROM users WHERE id=$1',[owner]),
   ]);
@@ -65,8 +65,10 @@ export function entryInput(body:Record<string,unknown>,ledger:Ledger,previous?:E
   check(typeof amount==='number' && Number.isSafeInteger(amount) && amount>0 && amount<=maxPaise,'Enter an amount greater than zero with at most two decimals.');
   check(validDate(date) && date<=today(),'Choose a valid transaction date through today.');
   const method=type==='transfer'?undefined:choice(ledger.methods,body.methodId,previous?.methodId,'Choose a payment method.',type==='credit');
-  const needsBank=type==='transfer'||type==='credit'||type==='settlement'||(type==='debit'&&method?.kind==='bank');
-  const account=type==='debit'&&!needsBank?undefined:choice(ledger.accounts,body.accountId,previous?.accountId,'Choose a funding or receiving bank.',!needsBank);
+  const bankDebit=type==='debit'&&isBankPaymentMethod(method);
+  const wasUntracked=bankDebit&&previous?.kind==='debit'&&previous.methodId===method?.id&&!previous.accountId;
+  const needsBank=type==='transfer'||type==='credit'||type==='settlement'||(bankDebit&&!wasUntracked);
+  const account=type==='debit'&&!bankDebit?undefined:choice(ledger.accounts,body.accountId,previous?.accountId,'Choose a funding or receiving bank.',!needsBank);
   const destination=type==='transfer'?choice(ledger.accounts,body.destinationId,previous?.destinationId,'Choose a receiving bank.'):undefined;
   check(!destination || account?.id!==destination.id,'Choose two different banks.');
   const eligible=type==='credit'?'credit':'debit';
@@ -105,7 +107,7 @@ export async function writeEntry(tx:Query, owner:string, input:EntryInput, previ
 export function csv(ledger:Ledger, rows:Entry[]) {
   const quote=(value:string|number)=>'"'+String(value).replace(/^[=+\-@\t\r\n]/,prefix=>typeof value==='string'?"'"+prefix:prefix).replaceAll('"','""')+'"';
   const lines:(string|number)[][]=[['Date','Reference','Type','Amount (INR)','Account','Destination','Category','Payment method','Merchant','Note']];
-  for(const row of rows) lines.push([row.date,row.reference,kinds[row.kind],row.amount/100,
+  for(const row of rows) lines.push([row.date,row.reference,entryKindLabel(row.kind,ledger.methods.find(method=>method.id===row.methodId)),row.amount/100,
     ledger.accounts.find(x=>x.id===row.accountId)?.name??'',ledger.accounts.find(x=>x.id===row.destinationId)?.name??'',
     ledger.categories.find(x=>x.id===row.categoryId)?.name??'',ledger.methods.find(x=>x.id===row.methodId)?.name??'',row.merchant,row.note]);
   return lines.map(line=>line.map(quote).join(',')).join('\r\n');

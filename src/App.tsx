@@ -25,7 +25,7 @@ const tabs=[
   {key:'settings',label:'Settings',icon:SettingsIcon},
 ] as const;
 type Tab=typeof tabs[number]['key'];
-type Overlay={type:'entry';entry?:Entry;initial?:Kind;source?:string}|{type:'receipt';id:string;actions?:boolean}|{type:'saved';entry:Entry}|null;
+type Overlay={type:'entry';entry?:Entry;initial?:Kind;source?:string}|{type:'receipt';id:string;actions?:boolean;confirmDelete?:boolean}|{type:'saved';entry:Entry}|null;
 
 function Brand(){
   const c=useTheme();
@@ -120,7 +120,6 @@ export default function App(){
   }
   const add=()=>{if(session.ledger&&!session.loadError)setOverlay({type:'entry'});};
   const openEntry=(id:string,actions=false)=>setOverlay({type:'receipt',id,actions});
-  const toggle=()=>void session.updateSettings({mask:!session.settings.mask}).catch(error=>setExportError(errorText(error)));
   const home=()=>{setOverlay(null);go('home');};
   const doExport=async(filters:Filters)=>{await exportCsv(session.client,filters);};
   const ledger=session.ledger;
@@ -153,7 +152,8 @@ export default function App(){
             </View>:(actual!=='accounts'||!ledger||!!session.loadError)&&<PageHeading title={headlines[actual]} action={session.isDemo?<T size={10} tone="teal" weight="medium">Sample data</T>:undefined}/>}
             {exportError&&<Notice>{exportError}</Notice>}
             {session.loadError?<Notice onRetry={()=>void refresh()}>{session.loadError}</Notice>:!ledger?<Busy/>:<>
-              {actual==='home'&&<Dashboard ledger={ledger} masked={session.settings.mask} toggle={toggle} openEntry={openEntry} viewAll={()=>go('transactions')} add={add}/>}
+              {actual==='home'&&<Dashboard ledger={ledger} openEntry={openEntry} editEntry={entry=>setOverlay({type:'entry',entry})}
+                deleteEntry={id=>setOverlay({type:'receipt',id,actions:true,confirmDelete:true})} viewAll={()=>go('transactions')} add={add}/>}
               {actual==='accounts'&&<Accounts ledger={ledger} client={session.client} masked={session.settings.mask} refresh={session.reload} first={first} showHeading={!wide}
                 transfer={source=>setOverlay({type:'entry',initial:'transfer',source})}/>}
               {actual==='transactions'&&<Transactions ledger={ledger} openEntry={openEntry} onActions={id=>openEntry(id,true)} add={add}
@@ -167,9 +167,10 @@ export default function App(){
             onSaved={(entry,updated)=>{void session.reload();setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
             onStale={id=>{void session.reload();openEntry(id);}}/>}
           {ledger&&overlay?.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}/>}
-          {ledger&&overlay?.type==='receipt'&&<Receipt key={overlay.id} id={overlay.id} actions={overlay.actions} client={session.client} ledger={ledger}
+          {ledger&&overlay?.type==='receipt'&&<Receipt key={overlay.id} id={overlay.id} actions={overlay.actions} confirmDelete={overlay.confirmDelete} client={session.client} ledger={ledger}
             navigation={!wide?<BottomBar active={actual} go={next=>{setOverlay(null);go(next);}} add={add} disabled={!!session.loadError}/>:undefined}
-            onClose={()=>setOverlay(null)} onEdit={entry=>setOverlay({type:'entry',entry})} onDelete={()=>{setOverlay(null);void session.reload();}}/>}
+            onClose={()=>setOverlay(null)} onEdit={entry=>setOverlay({type:'entry',entry})} onNoteSaved={()=>void session.reload()}
+            onDelete={()=>{setOverlay(null);void session.reload();}}/>}
           <EdgeBack onBack={goBack} enabled={!wide&&!overlay&&!session.covered&&(tab!=='home'||history.current.length>0)}/>
         </View>
       </View>}

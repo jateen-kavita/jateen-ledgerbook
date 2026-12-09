@@ -1,10 +1,10 @@
 import React,{useState} from 'react';
 import {Pressable,TextInput,View} from 'react-native';
-import {ArrowLeftRight,CalendarDays,ChevronDown,Download,Landmark,Plus,ReceiptText,Search,Tags} from 'lucide-react-native';
-import {accountBalance,dateLabel,filterEntries,inr,kinds,parsePaise,today,validDate,type Account,type Filters,type Kind,type Ledger} from '../shared/ledger';
-import {errorText,LedgerClient} from './client';
+import {ArrowLeftRight,CalendarDays,ChevronDown,CreditCard,Download,Eye,EyeOff,Info,Landmark,Plus,ReceiptText,Search,Tags} from 'lucide-react-native';
+import {accountBalance,cardActivity,cardConsumed,dateLabel,filterEntries,inr,isCreditCardMethod,kinds,parsePaise,today,validDate,type Account,type Filters,type Kind,type Ledger,type Method} from '../shared/ledger';
+import {ApiError,errorText,LedgerClient} from './client';
 import {CashFlow,EntryRow} from './Dashboard';
-import {Button,Card,Chip,DateField,Empty,Field,IconTile,Label,Notice,PageHeading,Sheet,T,font,paymentColor,s,useMedium,useTheme} from './ui';
+import {Button,Card,Chip,DateField,Empty,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,font,paymentColor,s,useMedium,useTheme} from './ui';
 
 export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:Ledger;openEntry:(id:string)=>void;onActions:(id:string)=>void;add:()=>void;onExport:(filters:Filters)=>void}) {
   const c=useTheme();
@@ -18,7 +18,7 @@ export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:L
   for(const row of matches.slice(0,limit)) groups.set(row.date,[...(groups.get(row.date)??[]),row]);
   const count=Object.entries(filters).filter(([key,value])=>key!=='search'&&value).length;
   const choices=[
-    {label:'Type',field:'kind',items:Object.entries(kinds).map(([id,name])=>({id,name}))},
+    {label:'Type',field:'kind',items:Object.entries(kinds).filter(([id])=>id!=='settlement').map(([id,name])=>({id,name}))},
     {label:'Bank account',field:'accountId',items:ledger.accounts},
     {label:'Category',field:'categoryId',items:ledger.categories},
   ] as const;
@@ -36,11 +36,9 @@ export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:L
         <Chip label={ledger.categories.find(category=>category.id===filters.categoryId)?.name??'Category'} selected={!!filters.categoryId} icon={Tags} onPress={()=>open('categoryId')}/>
         <Chip label={filters.kind?kinds[filters.kind as Kind]:'Type'} selected={!!filters.kind} icon={ChevronDown} onPress={()=>open('kind')}/>
       </View>
-      <View style={[s.wrap,{gap:5}]}>
-        <Chip label="All methods" selected={!filters.methodId} onPress={()=>{setLimit(50);setFilters({...filters,methodId:''});}}/>
-        {ledger.methods.filter(method=>!method.archived||ledger.entries.some(row=>row.methodId===method.id)).map(method=><Chip key={method.id} label={method.name}
-          color={paymentColor(method.name,c)} selected={filters.methodId===method.id} onPress={()=>{setLimit(50);setFilters({...filters,methodId:method.id});}}/>)}
-      </View>
+      <PaymentMethodRow includeAll label="Filter by payment method" value={filters.methodId??''}
+        methods={ledger.methods.filter(method=>!method.archived||ledger.entries.some(row=>row.methodId===method.id))}
+        onChange={methodId=>{setLimit(50);setFilters({...filters,methodId});}}/>
     </View>
     <View style={[s.between,{flexWrap:'wrap'}]}>
       <Label>{matches.length} {matches.length===1?'transaction':'transactions'}</Label>
@@ -50,7 +48,8 @@ export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:L
       </View>
     </View>
     {[...groups].map(([date,rows])=><View key={date} style={{gap:8}}>
-      <T size={12} tone="muted" weight="mono">{dateLabel(date,true)}</T>
+      <View style={s.between}><T size={12} tone="muted" weight="mono">{dateLabel(date,true)}</T>
+        <T size={11} tone="muted" weight="mono">{rows.length} {rows.length===1?'entry':'entries'}</T></View>
       <Card style={{overflow:'hidden'}}>{rows.map((row,i)=><EntryRow key={row.id} entry={row} ledger={ledger} showDate={false} last={i===rows.length-1} onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>)}</Card>
     </View>)}
     {matches.length>limit&&<Button onPress={()=>setLimit(limit+50)}>Load more transactions</Button>}
@@ -69,6 +68,15 @@ export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:L
     </Sheet>}
   </View>;
 }
+const hiddenBalance='₹ ••••••';
+function BalanceVisibility({section,visible,toggle}:{section:string;visible:boolean;toggle:()=>void}) {
+  const c=useTheme();
+  const Icon=visible?Eye:EyeOff;
+  return <Pressable accessibilityRole="switch" accessibilityLabel={`Show ${section}`} accessibilityState={{checked:visible}} onPress={toggle}
+    style={[s.row,{minHeight:36,gap:6,paddingHorizontal:12,borderRadius:20,borderWidth:1,borderColor:c.border,backgroundColor:c.raised}]}>
+    <Icon size={15} color={c.muted}/><T size={11} tone="muted" weight="medium">{visible?'Visible':'Hidden'}</T>
+  </Pressable>;
+}
 export function Accounts({ledger,client,masked,refresh,transfer,first=false,showHeading=false}:{ledger:Ledger;client:LedgerClient;masked:boolean;refresh:()=>Promise<void>;transfer:(id?:string)=>void;first?:boolean;showHeading?:boolean}) {
   const c=useTheme();
   const wide=useMedium();
@@ -76,10 +84,15 @@ export function Accounts({ledger,client,masked,refresh,transfer,first=false,show
   const [error,setError]=useState('');
   const [showArchived,setArchived]=useState(false);
   const [busy,setBusy]=useState(false);
+  const [combinedVisible,setCombinedVisible]=useState(!masked);
+  const [banksVisible,setBanksVisible]=useState(!masked);
+  const [cardsVisible,setCardsVisible]=useState(false);
+  const [cardEditor,setCardEditor]=useState<{method:Method;activity:number}|null>(null);
   const active=ledger.accounts.filter(x=>!x.archived);
   const archived=ledger.accounts.filter(x=>x.archived);
+  const cards=ledger.methods.filter(method=>!method.archived&&isCreditCardMethod(method));
   const total=active.reduce((sum,account)=>sum+accountBalance(account,ledger.entries).balance,0);
-  const money=(value:number)=>masked?'₹ ••••••':inr(value,true);
+  const money=(value:number)=>banksVisible?inr(value,true):hiddenBalance;
   const addAccount=<Button icon={Plus} onPress={()=>setEditor('new')} style={{borderRadius:24}}>Add account</Button>;
   async function makeDefault(id:string) {
     if(busy)return;
@@ -89,11 +102,14 @@ export function Accounts({ledger,client,masked,refresh,transfer,first=false,show
   return <View style={{gap:16}}>
     {showHeading&&<PageHeading title="Accounts" action={addAccount}/>}
     {!first&&<Card style={{padding:16,gap:8}}>
-      <T size={12} tone="muted">Combined tracked balance</T>
-      <T size={34} weight="display" style={{letterSpacing:-1}}>{money(total)}</T>
-      {active.length>1&&<Button icon={ArrowLeftRight} kind="primary" onPress={()=>transfer()} style={{alignSelf:'flex-start',borderRadius:24}}>Transfer between banks</Button>}
+      <View style={s.between}><T size={12} tone="muted" style={{flexShrink:1}}>Combined tracked balance</T>
+        <BalanceVisibility section="combined tracked balance" visible={combinedVisible} toggle={()=>setCombinedVisible(!combinedVisible)}/></View>
+      <T size={34} weight="display" style={{letterSpacing:-1}}>{combinedVisible?inr(total,true):hiddenBalance}</T>
     </Card>}
-    <View style={s.between}><T weight="bold" size={16}>Bank accounts</T>{!showHeading&&addAccount}</View>
+    <View style={[s.between,{flexWrap:'wrap'}]}><T weight="bold" size={16}>Bank accounts</T>
+      <View style={[s.wrap,{gap:7}]}>{!showHeading&&addAccount}
+        {!first&&<BalanceVisibility section="bank account balances" visible={banksVisible} toggle={()=>setBanksVisible(!banksVisible)}/>}</View>
+    </View>
     {error&&<Notice>{error}</Notice>}
     {!active.length&&<Card><Empty icon={Landmark} title="Add your first bank account" detail="Enter the opening balance and the date you started tracking it." action={<Button kind="primary" onPress={()=>setEditor('new')}>Add bank account</Button>}/></Card>}
     <View style={{flexDirection:wide?'row':'column',flexWrap:wide?'wrap':'nowrap',gap:13}}>
@@ -119,8 +135,83 @@ export function Accounts({ledger,client,masked,refresh,transfer,first=false,show
       })}
     </View>
     {archived.length>0&&<Button onPress={()=>setArchived(!showArchived)}>{showArchived?'Hide archived banks':'Show archived banks'}</Button>}
+    {!first&&<>
+      <View style={s.between}><T weight="bold" size={16}>Credit cards</T>
+        <BalanceVisibility section="credit card limits" visible={cardsVisible} toggle={()=>setCardsVisible(!cardsVisible)}/></View>
+      {cards.length>0?<View style={{flexDirection:wide?'row':'column',flexWrap:wide?'wrap':'nowrap',gap:13}}>
+        {cards.map(method=>{
+          const activity=cardActivity(ledger.entries,method.id);
+          return <CreditCardSummary key={method.id} method={method} consumed={cardConsumed(method,activity)} visible={cardsVisible}
+            wide={wide} edit={()=>setCardEditor({method,activity})}/>;
+        })}
+      </View>:<Card><Empty icon={CreditCard} title="No credit cards" detail="Add a card payment method in Settings to track its limit here."/></Card>}
+      <Card style={{padding:12}}><View style={[s.row,{alignItems:'flex-start'}]}><Info size={16} color={c.muted}/>
+        <T size={12} tone="muted" style={{flex:1}}>Transfers update both bank balances and are excluded from income and spending.</T>
+      </View>{active.length>1&&<Button icon={ArrowLeftRight} kind="ghost" onPress={()=>transfer()} style={{alignSelf:'flex-start'}}>Transfer between banks</Button>}</Card>
+    </>}
     {editor&&<AccountEditor account={editor==='new'?undefined:editor} client={client} close={()=>setEditor(null)} refresh={refresh}/>}
+    {cardEditor&&<CardTrackingEditor {...cardEditor} client={client} close={()=>setCardEditor(null)} refresh={refresh}/>}
   </View>;
+}
+function CreditCardSummary({method,consumed,visible,wide,edit}:{method:Method;consumed:number;visible:boolean;wide:boolean;edit:()=>void}) {
+  const c=useTheme();
+  const color=paymentColor(method.name,c);
+  const card=method.card;
+  const utilization=card?Math.round(consumed/card.limit*100):0;
+  const amount=(value:number|undefined)=>!visible?hiddenBalance:value===undefined?'—':inr(value);
+  return <Card style={{padding:16,gap:12,borderColor:color+'55',width:wide?undefined:'100%',flexBasis:wide?'48%':'auto',flexGrow:wide?1:0}}>
+    <View style={[s.between,{alignItems:'flex-start'}]}>
+      <View style={[s.row,{flex:1}]}><IconTile icon={CreditCard} color={color} size={40}/>
+        <View style={{flex:1,gap:2}}><T weight="bold" size={15}>{method.name}</T>
+          <T tone="muted" size={11} weight="mono">{card?.billingDay?`Bills on day ${card.billingDay}`:'Billing day unset'}</T></View>
+      </View>
+      <View style={{alignItems:'flex-end',flexShrink:1}}><T tone="muted" size={11}>Total limit</T><T size={14} weight="bold">{amount(card?.limit)}</T></View>
+    </View>
+    <View style={{height:8,borderRadius:8,backgroundColor:c.raised,overflow:'hidden'}}>
+      {visible&&!!card&&<View style={{width:`${Math.min(utilization,100)}%`,height:'100%',backgroundColor:color,borderRadius:8}}/>}
+    </View>
+    <View style={{flexDirection:'row',gap:8}}>
+      <View style={{flex:1,padding:9,borderRadius:8,backgroundColor:c.raised}}><T tone="muted" size={11}>Consumed</T><T tone="coral" size={15} weight="bold">{amount(consumed)}</T></View>
+      <View style={{flex:1,padding:9,borderRadius:8,backgroundColor:c.raised}}><T tone="muted" size={11}>Available limit</T><T tone="teal" size={15} weight="bold">{amount(card?card.limit-consumed:undefined)}</T></View>
+    </View>
+    <View style={[s.between,{borderTopWidth:1,borderTopColor:c.border,paddingTop:9}]}>
+      <T tone="muted" size={11}>{card?(visible?`${utilization}% utilized`:'Utilization hidden'):'Limit tracking is unset'}</T>
+      <Button onPress={edit} style={{minHeight:36,borderRadius:20}}>Edit card</Button>
+    </View>
+  </Card>;
+}
+function CardTrackingEditor({method,activity,client,close,refresh}:{method:Method;activity:number;client:LedgerClient;close:()=>void;refresh:()=>Promise<void>}) {
+  const [limit,setLimit]=useState(method.card?String(method.card.limit/100):'');
+  const [consumed,setConsumed]=useState(String(cardConsumed(method,activity)/100));
+  const [billing,setBilling]=useState(method.card?.billingDay?String(method.card.billingDay):'');
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const saving=React.useRef(false);
+  async function save() {
+    if(saving.current)return;
+    const total=parsePaise(limit.trim()), used=parsePaise(consumed.trim());
+    const day=billing.trim();
+    if(!total||used===null||(day&&!/^(?:0?[1-9]|[12][0-9]|3[01])$/.test(day))){
+      setError('Enter a positive limit, a consumed amount and an optional billing day from 1 to 31.');return;
+    }
+    saving.current=true;setBusy(true);setError('');
+    try{
+      await client.call('preferences/card','POST',{id:method.id,limit:total,consumed:used,billingDay:day?Number(day):null,
+        version:method.card?.version??0,activitySnapshot:activity});
+      await refresh();close();
+    }catch(error){
+      setError(errorText(error));
+      if(error instanceof ApiError&&error.status===409)await refresh();
+    }finally{saving.current=false;setBusy(false);}
+  }
+  return <Sheet title={`Edit ${method.name}`} onClose={()=>{if(!busy)close();}}>
+    <Field label="Total limit (₹)" value={limit} onChange={setLimit}/>
+    <Field label="Consumed amount (₹)" value={consumed} onChange={setConsumed}/>
+    <T size={12} tone="muted">Adjust this to match your statement. Purchases and refunds update it automatically.</T>
+    <Field label="Billing day (optional)" value={billing} onChange={setBilling} numeric maxLength={2}/>
+    {error&&<Notice>{error}</Notice>}
+    <Button kind="primary" disabled={busy} onPress={()=>void save()}>{busy?'Saving…':'Save changes'}</Button>
+  </Sheet>;
 }
 function AccountEditor({account,client,close,refresh}:{account?:Account;client:LedgerClient;close:()=>void;refresh:()=>Promise<void>}) {
   const [name,setName]=useState(account?.name??'');

@@ -8,7 +8,7 @@ import {browserDemo,errorText,LedgerClient,origin,setWebDemoStorage,readSecure,t
 import type {Ledger} from '../shared/ledger';
 
 export type DeviceSettings={theme:'dark'|'light'|'system';mask:boolean;relock:number;biometry:boolean;privacy:boolean};
-const defaults:DeviceSettings={theme:'dark',mask:false,relock:0,biometry:false,privacy:true};
+const defaults:DeviceSettings={theme:'dark',mask:true,relock:0,biometry:false,privacy:true};
 export type DevicePin={salt:string;hash:string;tries:number;until:number};
 export const faceIdRequiresNativeBuild=Platform.OS==='ios'&&Constants.executionEnvironment===ExecutionEnvironment.StoreClient;
 type Stage='initial'|'sign-in'|'setup'|'lock'|'active';

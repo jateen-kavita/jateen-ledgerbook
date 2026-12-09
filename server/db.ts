@@ -30,7 +30,7 @@ export function neonDatabase(url:string):Database & {close:()=>Promise<void>} {
     },
   };
 }
-const migrations = ['001_initial'];
+const migrations = ['001_initial','002_card_tracking','003_card_activity'];
 export async function migrate(db:Database) {
   await db.transaction(async tx=>{
     await tx.query('SELECT pg_advisory_xact_lock(80202601)');

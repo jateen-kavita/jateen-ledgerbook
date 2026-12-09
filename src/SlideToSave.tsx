@@ -7,7 +7,7 @@ import {inr,type Kind} from '../shared/ledger';
 import {T,dark,useTheme} from './ui';
 
 const inset=5;
-const thumbSize=44;
+const thumbSize=54;
 const threshold=.7;
 type PointerEvent=Parameters<NonNullable<ViewProps['onPointerMove']>>[0];
 const stars=[
@@ -142,7 +142,7 @@ export function SlideToSave({amount,kind,disabled,busy,retry,editing,onDrag,onSa
     const next=event.nativeEvent.layout.width;
     travel.current=Math.max(0,next-2*(inset+1)-thumbSize);
     setWidth(next);
-  }} style={{height:56,borderRadius:30,backgroundColor:c.surface,borderWidth:1,borderColor:tint+'75',overflow:'hidden',alignItems:'center',justifyContent:'center'}}>
+  }} style={{height:thumbSize+2*(inset+1),borderRadius:36,backgroundColor:c.surface,borderWidth:1,borderColor:tint+'75',overflow:'hidden',alignItems:'center',justifyContent:'center'}}>
     <Animated.View pointerEvents="none" style={{position:'absolute',left:inset,top:inset,height:thumbSize,
       width:Animated.add(motion,thumbSize),borderRadius:thumbSize/2,overflow:'hidden'}}>
       <LinearGradient colors={[tint+'19',tint+'53',tint+'B8']} start={{x:0,y:.5}} end={{x:1,y:.5}}
@@ -171,7 +171,7 @@ export function SlideToSave({amount,kind,disabled,busy,retry,editing,onDrag,onSa
         backgroundColor:tint,opacity:disabled&&!busy ? .66 : 1,transform:[{translateX:motion}],
         shadowColor:tint,shadowOpacity:.42,shadowRadius:6,shadowOffset:{width:0,height:2}},webThumbStyle]}>
       <LinearGradient pointerEvents="none" colors={['#FFFFFF44','#FFFFFF00']} style={{flex:1,borderRadius:thumbSize/2,alignItems:'center',justifyContent:'center'}}>
-        <ChevronsRight size={24} color={c.ink}/>
+        <ChevronsRight size={28} color={c.ink}/>
       </LinearGradient>
     </Animated.View>
   </View>;

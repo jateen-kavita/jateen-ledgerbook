@@ -1,11 +1,11 @@
 import React,{createContext,useContext,useEffect,useRef,useState} from 'react';
 import type {StyleProp} from 'react-native';
-import {ActivityIndicator,Modal,PanResponder,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions,type TextStyle,type ViewProps,type ViewStyle} from 'react-native';
+import {ActivityIndicator,KeyboardAvoidingView,Modal,PanResponder,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions,type TextStyle,type ViewProps,type ViewStyle} from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {LinearGradient} from 'expo-linear-gradient';
 import {ArrowDownLeft,ArrowUpRight,ArrowLeftRight,CalendarDays,ChevronRight,CircleDollarSign,CreditCard,Fuel,HeartPulse,Plane,ShieldCheck,ShoppingBag,ShoppingBasket,Utensils,X,Zap} from 'lucide-react-native';
-import {dateLabel,today,validDate,type Entry} from '../shared/ledger';
+import {dateLabel,isDebitCardName,today,validDate,type Entry,type Method} from '../shared/ledger';
 
 export const dark={bg:'#111315',side:'#151719',surface:'#191C20',raised:'#21252B',border:'#2B3037',edge:'#373B43',
   text:'#F3EFEA',muted:'#A2A7B0',dim:'#858B95',accent:'#FFB596',copper:'#D9825B',teal:'#6FD7D2',coral:'#FFB4AB',netFlow:'#C5B3FF',ink:'#25140D'};
@@ -52,6 +52,7 @@ export function Segments<K extends string>({items,value,onChange,rounded=false}:
   </View>;
 }
 export function paymentColor(name:string,theme:typeof dark) {
+  if(isDebitCardName(name))return theme===dark?'#ABE37E':'#3B671E';
   const palette=theme===dark?['#A78BFA','#FBBF24','#38BDF8',theme.teal]:['#6A43A8','#835700','#126683',theme.teal];
   const index=['upi','onecard','hdfc cc','cash'].indexOf(name.trim().toLowerCase());
   return palette[index]??theme.accent;
@@ -71,18 +72,31 @@ export function Button({children,onPress,kind='secondary',disabled=false,icon:Ic
     {Icon&&<Icon size={16} color={c[tone]} strokeWidth={2}/>}<T size={13} weight="bold" tone={tone}>{children}</T>
   </Pressable>;
 }
-export function IconButton({icon:Icon,label,onPress,quiet=false}:{icon:typeof X;label:string;onPress:()=>void;quiet?:boolean}) {
+export function IconButton({icon:Icon,label,onPress,quiet=false,disabled=false}:{icon:typeof X;label:string;onPress:()=>void;quiet?:boolean;disabled?:boolean}) {
   const c=useTheme();
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({pressed,hovered}: {pressed:boolean;hovered?:boolean})=>({width:42,height:42,borderRadius:11,borderWidth:1,borderColor:quiet?'transparent':c.border,alignItems:'center',justifyContent:'center',backgroundColor:pressed||hovered?c.raised:quiet?'transparent':c.surface})}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={({pressed,hovered}: {pressed:boolean;hovered?:boolean})=>({width:42,height:42,borderRadius:11,borderWidth:1,borderColor:quiet?'transparent':c.border,alignItems:'center',justifyContent:'center',backgroundColor:pressed||hovered?c.raised:quiet?'transparent':c.surface,opacity:disabled?.35:1})}>
     <Icon size={17} color={c.muted} strokeWidth={1.7}/>
   </Pressable>;
 }
-export function Chip({label,selected,onPress,icon:Icon,color}:{label:string;selected?:boolean;onPress:()=>void;icon?:typeof X;color?:string}) {
+export function Chip({label,selected,onPress,icon:Icon,color,tinted=false,singleLine=false}:{label:string;selected?:boolean;onPress:()=>void;icon?:typeof X;color?:string;tinted?:boolean;singleLine?:boolean}) {
   const c=useTheme();
   const accent=color??c.accent;
-  return <Pressable accessibilityRole="button" accessibilityState={{selected:!!selected}} onPress={onPress} style={({pressed,hovered}: {pressed:boolean;hovered?:boolean})=>[s.chip,{opacity:pressed?.7:1,borderColor:selected?accent+'80':c.border,backgroundColor:selected?accent+'1F':hovered?c.edge:c.raised}]}>
-    {Icon&&<Icon size={14} color={selected?accent:c.muted}/>}<T size={12} style={selected?{color:accent}:undefined} tone="muted" weight="medium">{label}</T>
+  const colored=selected||tinted;
+  return <Pressable accessibilityRole="button" accessibilityState={{selected:!!selected}} onPress={onPress} style={({pressed,hovered}: {pressed:boolean;hovered?:boolean})=>[s.chip,{flexShrink:singleLine?0:undefined,opacity:pressed?.7:1,borderColor:selected?accent+(tinted?'B0':'80'):tinted?accent+'60':c.border,backgroundColor:selected?accent+(tinted?'30':'1F'):tinted?accent+'12':hovered?c.edge:c.raised}]}>
+    {Icon?<Icon size={14} color={colored?accent:c.muted}/>:tinted&&<View style={{width:5,height:5,borderRadius:3,backgroundColor:accent}}/>}
+    <T size={12} lines={singleLine?1:undefined} style={colored?{color:accent}:undefined} tone="muted" weight={selected&&tinted?'bold':'medium'}>{label}</T>
   </Pressable>;
+}
+export function PaymentMethodRow({methods,value,onChange,label='Payment methods',includeAll=false}:{
+  methods:Method[];value:string;onChange:(id:string)=>void;label?:string;includeAll?:boolean;
+}) {
+  const c=useTheme();
+  return <ScrollView horizontal accessibilityLabel={label} keyboardShouldPersistTaps="handled" style={{width:'100%'}}
+    contentContainerStyle={{alignItems:'center',gap:6,paddingBottom:3}}>
+    {includeAll&&<Chip label="All" singleLine selected={!value} onPress={()=>onChange('')}/>}
+    {methods.map(method=><Chip key={method.id} label={method.name} color={paymentColor(method.name,c)} tinted singleLine
+      selected={method.id===value} onPress={()=>onChange(method.id)}/>)}
+  </ScrollView>;
 }
 export function EdgeBack({onBack,enabled=true}:{onBack:()=>void;enabled?:boolean}) {
   const action=useRef({onBack,enabled});
@@ -120,18 +134,33 @@ export function EdgeBack({onBack,enabled=true}:{onBack:()=>void;enabled?:boolean
     {position:'absolute',left:0,top:0,bottom:0,width:14,zIndex:5},webStyle,
   ]}/>;
 }
-export function FullScreen({children,onClose,header,footer,scrollEnabled=true}:{children:React.ReactNode;onClose:()=>void;header?:React.ReactNode;footer?:React.ReactNode;scrollEnabled?:boolean}) {
+export function FullScreen({children,onClose,header,footer,scrollEnabled=true,avoidKeyboard=false}:{children:React.ReactNode;onClose:()=>void;header?:React.ReactNode;footer?:React.ReactNode;scrollEnabled?:boolean;avoidKeyboard?:boolean}) {
   const c=useTheme();
   const covered=useContext(LedgerCovered);
   const inset=useSafeAreaInsets();
+  const [webViewport,setWebViewport]=useState<{height:number;top:number}|null>(null);
+  useEffect(()=>{
+    if(!avoidKeyboard||Platform.OS!=='web'||!window.visualViewport)return;
+    const viewport=window.visualViewport;
+    const sync=()=>setWebViewport({height:viewport.height,top:viewport.offsetTop});
+    sync();
+    viewport.addEventListener('resize',sync);
+    viewport.addEventListener('scroll',sync);
+    return ()=>{
+      viewport.removeEventListener('resize',sync);
+      viewport.removeEventListener('scroll',sync);
+    };
+  },[avoidKeyboard]);
+  const viewportStyle=avoidKeyboard&&webViewport?{height:webViewport.height,marginTop:webViewport.top,flex:0}:undefined;
   return <Modal visible animationType="none" onRequestClose={onClose}>
-    <SafeAreaView edges={['top','left','right']} style={{flex:1,backgroundColor:c.bg}}>
-      <View style={{flex:1}} accessibilityElementsHidden={covered} importantForAccessibility={covered?'no-hide-descendants':'auto'}>
+    <SafeAreaView edges={['top','left','right']} style={[{flex:1,backgroundColor:c.bg},viewportStyle]}>
+      <KeyboardAvoidingView enabled={avoidKeyboard&&Platform.OS==='ios'} behavior={Platform.OS==='ios'?'padding':undefined}
+        style={{flex:1}} accessibilityElementsHidden={covered} importantForAccessibility={covered?'no-hide-descendants':'auto'}>
         {header&&<View style={{width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingVertical:8}}>{header}</View>}
         <ScrollView scrollEnabled={scrollEnabled} keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingTop:8,paddingBottom:inset.bottom+(footer?75:16),gap:8}}>{children}</ScrollView>
         {footer}
         <EdgeBack onBack={onClose} enabled={!covered&&scrollEnabled}/>
-      </View>
+      </KeyboardAvoidingView>
       {covered&&<View style={[StyleSheet.absoluteFill,{backgroundColor:c.bg,alignItems:'center',justifyContent:'center',gap:12}]}>
         <ShieldCheck size={34} color={c.accent}/><T weight="display" size={22}>Ledgerbook</T>
       </View>}
@@ -187,8 +216,9 @@ export function Notice({children,onRetry}:{children:string;onRetry?:()=>void}) {
     <T tone="coral" size={13} style={{flex:1}}>{children}</T>{onRetry&&<Button onPress={onRetry}>Retry</Button>}
   </View>;
 }
-export const categoryIcons:Record<string,typeof X>={Food:Utensils,Groceries:ShoppingBasket,Petrol:Fuel,Bills:Zap,Health:HeartPulse,Travel:Plane,Shopping:ShoppingBag};
-export const entryIcon=(entry:Entry,category?:string)=>entry.kind==='transfer'?ArrowLeftRight:entry.kind==='credit'||entry.kind==='refund'?ArrowDownLeft:entry.kind==='settlement'?CreditCard:categoryIcons[category??'']??ArrowUpRight;
+const categoryIcons:Record<string,typeof X>={food:Utensils,groceries:ShoppingBasket,petrol:Fuel,fuel:Fuel,bills:Zap,health:HeartPulse,travel:Plane,shopping:ShoppingBag};
+export const categoryIcon=(name?:string)=>categoryIcons[name?.trim().toLowerCase()??''];
+export const entryIcon=(entry:Entry,category?:string)=>entry.kind==='transfer'?ArrowLeftRight:entry.kind==='credit'||entry.kind==='refund'?ArrowDownLeft:entry.kind==='settlement'?CreditCard:categoryIcon(category)??ArrowUpRight;
 export const EntryChevron=()=>{const c=useTheme();return <ChevronRight size={16} color={c.dim}/>;};
 export const s=StyleSheet.create({
   row:{flexDirection:'row',alignItems:'center',gap:10},

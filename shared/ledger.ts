@@ -2,14 +2,21 @@ export const timezone = 'Asia/Kolkata';
 export type Kind = 'debit' | 'credit' | 'transfer' | 'refund' | 'settlement';
 export type Account = { id:string; name:string; suffix:string; opening:number; opened:string; archived:boolean; version:number };
 export type Category = { id:string; name:string; kind:'debit'|'credit'; color:string; archived:boolean };
-export type Method = { id:string; name:string; kind:'bank'|'card'|'cash'; archived:boolean };
+export type CardTracking = { limit:number; consumed:number; billingDay:number|null; version:number; activityAtSave?:number };
+export type Method = { id:string; name:string; kind:'bank'|'card'|'cash'; archived:boolean; card?:CardTracking|null };
 export type EntryInput = { kind:Kind; amount:number; date:string; accountId:string|null; destinationId:string|null; categoryId:string|null; methodId:string|null; merchant:string; note:string; refundId:string|null };
 export type Entry = EntryInput & { id:string; reference:string; version:number; created:string };
 export type Ledger = { accounts:Account[]; categories:Category[]; methods:Method[]; entries:Entry[]; defaultId:string|null };
 export type Filters = { start?:string; end?:string; accountId?:string; categoryId?:string; methodId?:string; kind?:string; search?:string };
-export const kinds: Record<Kind,string> = {debit:'Debit',credit:'Credit',transfer:'Transfer',refund:'Refund',settlement:'Bank settlement'};
+export const kinds: Record<Kind,string> = {debit:'Debit',credit:'Credit',transfer:'Transfer',refund:'Refund',settlement:'CC Repay'};
 export const colors = ['#E89D78','#75CEBD','#E4BB73','#AD9FDF','#E68F9E','#89AFD4','#A5BE7D','#9A9BA7'];
 export const maxPaise = 99999999999;
+export const isDebitCardName = (name:string) => /\bdebit(?:[\s-]*card)?\b|\bDC$/i.test(name.trim());
+export const isCreditCardMethod = (method:Method) => method.kind==='card'&&!isDebitCardName(method.name);
+export const isBankPaymentMethod = (method?:Method) => !!method&&
+  (method.kind==='bank'||isDebitCardName(method.name)||/\bUPI\b/i.test(method.name));
+export const entryKindLabel = (kind:Kind,method?:Method) =>
+  kind==='settlement'&&(!method||!isCreditCardMethod(method))?'Bank settlement':kinds[kind];
 export const inr = (paise:number, fixed = false) => new Intl.NumberFormat('en-IN', {style:'currency',currency:'INR',minimumFractionDigits:fixed || paise % 100 !== 0 ? 2 : 0,maximumFractionDigits:2}).format(paise / 100);
 export const today = (now = new Date()) => new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
 export const dateLabel = (date:string, year = false) => new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:year?'numeric':undefined,timeZone:'UTC'}).format(new Date(date+'T00:00:00Z'));
@@ -64,5 +71,16 @@ export function accountBalance(account:Account, entries:Entry[], end = today()) 
     balance += row.destinationId === account.id || row.kind==='credit' || row.kind==='refund' ? row.amount : -row.amount;
   }
   return {balance,review};
+}
+export function cardActivity(entries:Entry[],methodId:string) {
+  return entries.reduce((total,row)=>{
+    if(row.methodId!==methodId)return total;
+    if(row.kind==='debit')return total+row.amount;
+    if(row.kind==='refund'||row.kind==='settlement')return total-row.amount;
+    return total;
+  },0);
+}
+export function cardConsumed(method:Method,activity:number) {
+  return Math.max(0,(method.card?.consumed??0)+activity-(method.card?.activityAtSave??0));
 }
 export const signedAmount = (row:Entry) => (row.kind==='credit'||row.kind==='refund' ? '+' : row.kind==='transfer' ? '' : '−')+inr(row.amount);

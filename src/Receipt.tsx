@@ -1,13 +1,13 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Image,Platform,Pressable,StyleSheet,View} from 'react-native';
+import {Image,Platform,Pressable,StyleSheet,TextInput,View} from 'react-native';
 import {LinearGradient} from 'expo-linear-gradient';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import {captureRef} from 'react-native-view-shot';
 import {ArrowLeft,BadgeCheck,CalendarDays,CreditCard,Download,Edit3,House,Landmark,ReceiptText,Share2,StickyNote,Tags,Trash2} from 'lucide-react-native';
-import {dateLabel,kinds,signedAmount,type Entry,type Filters,type Ledger} from '../shared/ledger';
-import {errorText,LedgerClient} from './client';
-import {Busy,Button,Card,FullScreen,IconButton,IconTile,Label,Notice,T,categoryIcons,paymentColor,s,useTheme} from './ui';
+import {dateLabel,entryKindLabel,isCreditCardMethod,signedAmount,type Entry,type Filters,type Ledger} from '../shared/ledger';
+import {ApiError,errorText,LedgerClient} from './client';
+import {Busy,Button,Card,FullScreen,IconButton,IconTile,Label,Notice,T,categoryIcon,font,paymentColor,s,useTheme} from './ui';
 
 const banner=require('../assets/receipt-banner.png');
 const seal=require('../assets/rupee.png');
@@ -33,38 +33,72 @@ async function shareTextFile(contents:string,name:string,mimeType:string){
     await Sharing.shareAsync(uri,{mimeType,dialogTitle:name});
   }finally {await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});}
 }
-function details(row:Entry,ledger:Ledger,privateFields=false) {
+function details(row:Entry,ledger:Ledger,privateFields=false,includeNote=privateFields) {
   const byId=ledger.accounts.find(x=>x.id===row.accountId);
   const to=ledger.accounts.find(x=>x.id===row.destinationId);
-  const displayBank=byId?byId.name+(privateFields&&byId.suffix?' •••• '+byId.suffix:''):'Outside tracked banks';
+  const method=ledger.methods.find(x=>x.id===row.methodId);
+  const card=!row.accountId&&method?.kind==='card'?method:undefined;
+  const displayAccount=byId?byId.name+(privateFields&&byId.suffix?' •••• '+byId.suffix:'')
+    :card?`${isCreditCardMethod(card)?'Credit card':'Debit card'} – ${card.name}`:'Outside tracked banks';
   return [
-    ['Reference',row.reference],['Date',dateLabel(row.date,true)],['Type',kinds[row.kind]],['Merchant',row.merchant],
+    ['Date',dateLabel(row.date,true)],['Type',entryKindLabel(row.kind,method)],['Merchant',row.merchant],
     ['Category',ledger.categories.find(x=>x.id===row.categoryId)?.name],
-    ['Payment method',ledger.methods.find(x=>x.id===row.methodId)?.name],
-    [row.destinationId?'From bank':'Bank account',displayBank],
+    ['Payment method',method?.name],
+    [row.destinationId?'From bank':card?'Account':'Bank account',displayAccount],
     ['To bank',to?to.name+(privateFields&&to.suffix?' •••• '+to.suffix:''):undefined],
     ['Original expense',row.refundId?ledger.entries.find(x=>x.id===row.refundId)?.reference:undefined],
-    ['Note',privateFields?row.note:undefined]
+    ['Note',includeNote?row.note:undefined]
   ].filter((pair):pair is [string,string]=>!!pair[1]);
 }
+function wrapReceiptNote(ctx:CanvasRenderingContext2D,note:string,width:number) {
+  return note.split(/\r?\n/).flatMap(paragraph=>{
+    const lines:string[]=[];
+    let line='';
+    for(const word of paragraph.split(/\s+/)) {
+      const next=line?line+' '+word:word;
+      if(ctx.measureText(next).width<=width){line=next;continue;}
+      if(line)lines.push(line);
+      line='';
+      for(const char of word) {
+        if(ctx.measureText(line+char).width>width){lines.push(line);line='';}
+        line+=char;
+      }
+    }
+    return [...lines,line];
+  });
+}
 async function webImage(row:Entry,pairs:[string,string][]) {
-  const canvas=document.createElement('canvas');canvas.width=740;canvas.height=270+pairs.length*52;
+  const canvas=document.createElement('canvas');canvas.width=740;
   const ctx=canvas.getContext('2d');
   if(!ctx)throw new Error('Could not generate a receipt image.');
+  const note=pairs.find(([label])=>label==='Note')?.[1];
+  const rows=pairs.filter(([label])=>label!=='Note');
+  const noteFont='21px Geist, sans-serif';
+  ctx.font=noteFont;
+  const noteLines=note?wrapReceiptNote(ctx,note,660):[];
+  const noteY=247+rows.length*52;
+  canvas.height=270+rows.length*52+(noteLines.length?32+noteLines.length*29:0);
   ctx.fillStyle='#191C20';ctx.fillRect(0,0,canvas.width,canvas.height);
   ctx.fillStyle='#D9825B';ctx.fillRect(0,0,canvas.width,7);ctx.fillStyle='#FFB596';
   ctx.font='600 23px Geist, sans-serif';ctx.fillText('JATEEN’S LEDGERBOOK',40,57);
+  ctx.textAlign='right';ctx.fillStyle='#F3EFEA';ctx.font='20px GeistMono, monospace';ctx.fillText(row.reference,700,57);
+  ctx.textAlign='left';
   ctx.fillStyle='#F3EFEA';ctx.font='bold 35px SpaceBold, sans-serif';ctx.fillText('Transaction receipt',40,114);
   ctx.fillStyle=row.kind==='credit'||row.kind==='refund'?'#6FD7D2':'#FFB596';ctx.font='bold 55px SpaceBold, sans-serif';
   ctx.fillText(signedAmount(row),40,191);
-  pairs.forEach(([label,value],i)=>{
+  rows.forEach(([label,value],i)=>{
     const y=247+i*52;ctx.fillStyle='#A2A7B0';ctx.font='20px Geist, sans-serif';ctx.textAlign='left';ctx.fillText(label,40,y);
     ctx.fillStyle='#F3EFEA';ctx.font='600 21px Geist, sans-serif';ctx.textAlign='right';ctx.fillText(value,700,y,455);
     ctx.fillStyle='#30353D';ctx.fillRect(40,y+17,660,1);
   });
+  if(noteLines.length){
+    ctx.textAlign='left';ctx.fillStyle='#A2A7B0';ctx.font='20px Geist, sans-serif';ctx.fillText('Notes',40,noteY);
+    ctx.fillStyle='#F3EFEA';ctx.font=noteFont;
+    noteLines.forEach((line,index)=>ctx.fillText(line,40,noteY+29+index*29));
+  }
   return new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Could not create the receipt image.')),'image/png'));
 }
-function ReceiptArtwork({title,row,close}:{title:string;row:Entry;close?:()=>void}) {
+function ReceiptArtwork({title,row,close,showReference=false}:{title:string;row:Entry;close?:()=>void;showReference?:boolean}) {
   const c=useTheme();
   return <>
     <View style={{height:208,borderRadius:17,overflow:'hidden',borderWidth:1,borderColor:c.teal+'50',backgroundColor:c.surface}}>
@@ -75,20 +109,20 @@ function ReceiptArtwork({title,row,close}:{title:string;row:Entry;close?:()=>voi
         <View style={[s.row,{gap:5,paddingHorizontal:9,paddingVertical:4,borderRadius:50,borderWidth:1,borderColor:'#6FD7D277',backgroundColor:'#111315E5'}]}>
           <BadgeCheck size={15} color="#6FD7D2"/><T size={12} weight="medium" style={{color:'#6FD7D2'}}>Recorded</T>
         </View>
-        <T size={12} weight="mono" style={{color:'#E4E0DA'}}>{dateLabel(row.date,true)}</T>
+        <T size={12} weight="mono" style={{color:'#E4E0DA'}}>{showReference?row.reference:dateLabel(row.date,true)}</T>
       </View>
     </View>
     <T size={30} weight="display" style={{textAlign:'center',letterSpacing:-.7,paddingVertical:3}}>{title}</T>
   </>;
 }
-function ReceiptDetails({row,ledger,privateFields}:{row:Entry;ledger:Ledger;privateFields:boolean}) {
+function ReceiptDetails({row,ledger,privateFields,includeNote=privateFields}:{row:Entry;ledger:Ledger;privateFields:boolean;includeNote?:boolean}) {
   const c=useTheme();
   const pairs=Object.fromEntries(details(row,ledger,privateFields));
-  const account=row.destinationId?`${pairs['From bank']} → ${pairs['To bank']}`:pairs['Bank account'];
+  const account=row.destinationId?`${pairs['From bank']} → ${pairs['To bank']}`:pairs.Account??pairs['Bank account'];
   const metadata=[
     {label:'Paid via',value:pairs['Payment method'],icon:CreditCard,color:pairs['Payment method']?paymentColor(pairs['Payment method'],c):c.accent},
-    {label:'Category',value:pairs.Category,icon:categoryIcons[pairs.Category]??Tags,color:c.teal},
-    {label:'Account',value:account,icon:Landmark,color:c.accent},
+    {label:'Category',value:pairs.Category,icon:categoryIcon(pairs.Category)??Tags,color:c.teal},
+    {label:'Account',value:account,icon:pairs.Account?CreditCard:Landmark,color:c.accent},
     {label:'Transaction date',value:pairs.Date,icon:CalendarDays,color:c.accent},
   ];
   return <>
@@ -96,9 +130,9 @@ function ReceiptDetails({row,ledger,privateFields}:{row:Entry;ledger:Ledger;priv
       <View style={[s.row,{gap:12}]}>
         <Image source={seal} accessible={false} resizeMode="cover" style={{width:76,height:76,borderRadius:12,borderWidth:1,borderColor:c.accent+'55'}}/>
         <View style={{flex:1,gap:2}}>
-          <Label>{kinds[row.kind]} entry</Label>
+          <Label>{pairs.Type} entry</Label>
           <T size={32} weight="display" tone={row.kind==='credit'||row.kind==='refund'?'teal':row.kind==='transfer'?'text':'coral'}>{signedAmount(row)}</T>
-          <T size={18} weight="medium" lines={2}>{row.merchant||pairs.Category||kinds[row.kind]}</T>
+          <T size={18} weight="medium" lines={2}>{row.merchant||pairs.Category||pairs.Type}</T>
         </View>
       </View>
     </Card>
@@ -110,13 +144,10 @@ function ReceiptDetails({row,ledger,privateFields}:{row:Entry;ledger:Ledger;priv
         </View>
       </Card>)}
     </View>
-    {privateFields&&row.note&&<Card style={{padding:9}}><View style={s.row}>
+    {includeNote&&row.note&&<Card style={{padding:9}}><View style={[s.row,{alignItems:'flex-start'}]}>
       <IconTile icon={StickyNote} color={c.accent}/><View style={{flex:1,gap:2}}><T size={11} tone="muted">Notes</T><T size={13}>{row.note}</T></View>
     </View></Card>}
-    <View style={[s.between,{flexWrap:'wrap',paddingHorizontal:3,paddingVertical:3}]}>
-      <T size={10} tone="muted" weight="mono">Ref {row.reference}</T>
-      {!!pairs['Original expense']&&<T size={10} tone="muted" weight="mono">Original {pairs['Original expense']}</T>}
-    </View>
+    {!!pairs['Original expense']&&<T size={10} tone="muted" weight="mono" style={{paddingHorizontal:3}}>Original {pairs['Original expense']}</T>}
   </>;
 }
 export function Saved({row,ledger,onHome,onReceipt}:{row:Entry;ledger:Ledger;onHome:()=>void;onReceipt:()=>void}){
@@ -146,7 +177,7 @@ export function Saved({row,ledger,onHome,onReceipt}:{row:Entry;ledger:Ledger;onH
     </View>
   </FullScreen>;
 }
-export function Receipt({id,client,ledger,onClose,onEdit,onDelete,navigation,actions=false}:{id:string;client:LedgerClient;ledger:Ledger;onClose:()=>void;onEdit:(entry:Entry)=>void;onDelete:()=>void;navigation?:React.ReactNode;actions?:boolean}) {
+export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,navigation,actions=false,confirmDelete=false}:{id:string;client:LedgerClient;ledger:Ledger;onClose:()=>void;onEdit:(entry:Entry)=>void;onDelete:()=>void;onNoteSaved:()=>void;navigation?:React.ReactNode;actions?:boolean;confirmDelete?:boolean}) {
   const c=useTheme();
   const [entry,setEntry]=useState<Entry|null>(null);
   const [error,setError]=useState('');
@@ -154,8 +185,13 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,navigation,act
   const [sharing,setSharing]=useState(false);
   const [sharePreview,setSharePreview]=useState<'share'|'download'|null>(null);
   const [deleting,setDeleting]=useState(false);
-  const [confirm,setConfirm]=useState(false);
+  const [confirm,setConfirm]=useState(confirmDelete);
   const [generation,reload]=useState(0);
+  const [noteDraft,setNoteDraft]=useState<string|null>(null);
+  const [noteError,setNoteError]=useState('');
+  const [noteStale,setNoteStale]=useState(false);
+  const [savingNote,setSavingNote]=useState(false);
+  const noteRequest=useRef(false);
   const exportCard=useRef<React.ComponentRef<typeof View>>(null);
   useEffect(()=>{
     let active=true;
@@ -164,6 +200,17 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,navigation,act
       .catch(error=>{if(active)setError(errorText(error));}).finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;};
   },[id,client,generation]);
+  async function saveNote() {
+    if(!entry||noteDraft===null||noteRequest.current||noteStale)return;
+    noteRequest.current=true;setSavingNote(true);setNoteError('');
+    try{
+      const saved=await client.call<Entry>('entry-notes/'+entry.id,'PATCH',{note:noteDraft,version:entry.version});
+      setEntry(saved);setNoteDraft(null);onNoteSaved();
+    }catch(error){
+      if(error instanceof ApiError&&error.status===409)setNoteStale(true);
+      setNoteError(errorText(error));
+    }finally{noteRequest.current=false;setSavingNote(false);}
+  }
   async function remove() {
     if(!entry||deleting)return;
     setDeleting(true);setError('');
@@ -181,7 +228,7 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,navigation,act
     try {
       const name=entry.reference+'.png';
       if(Platform.OS==='web'){
-        const blob=await webImage(entry,details(entry,ledger));
+        const blob=await webImage(entry,details(entry,ledger,false,save));
         const file=new File([blob],name,{type:'image/png'});
         if(!save&&navigator.canShare?.({files:[file]}))await navigator.share({files:[file],title:'Ledgerbook receipt'});
         else download(blob,name);
@@ -197,6 +244,26 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,navigation,act
       setSharing(false);
     }
   }
+  if(noteDraft!==null) {
+    const closeNotes=()=>{
+      if(noteRequest.current)return;
+      setNoteDraft(null);setNoteError('');
+      if(noteStale){setNoteStale(false);reload(value=>value+1);}
+    };
+    return <FullScreen key="receipt-note-editor" avoidKeyboard onClose={closeNotes}
+      header={<View style={s.row}><IconButton label="Back to receipt" icon={ArrowLeft} onPress={closeNotes}/>
+        <T weight="display" size={21}>{entry?.note?'Edit notes':'Add notes'}</T></View>}>
+      <TextInput accessibilityLabel="Receipt notes" autoFocus multiline editable={!savingNote} value={noteDraft} onChangeText={setNoteDraft}
+        maxLength={500} placeholder="Add a note" placeholderTextColor={c.muted} textAlignVertical="top"
+        style={{height:116,padding:12,borderRadius:10,borderWidth:1,borderColor:c.border,backgroundColor:c.raised,color:c.text,fontFamily:font.regular,fontSize:16}}/>
+      {noteError&&<Notice>{noteError}</Notice>}
+      <View style={s.wrap}>
+        <Button kind="primary" disabled={savingNote||noteStale||loading} onPress={()=>void saveNote()}>{savingNote?'Saving…':'Save notes'}</Button>
+        {noteStale&&<Button onPress={()=>{setNoteStale(false);setNoteError('');reload(value=>value+1);}}>Reload receipt</Button>}
+        <Button disabled={savingNote} onPress={closeNotes}>Cancel</Button>
+      </View>
+    </FullScreen>;
+  }
   const management=entry&&(confirm?<View style={{gap:8}}>
     <T tone="muted">Delete this transaction and update the affected balances?</T>
     <View style={s.wrap}>
@@ -206,6 +273,7 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,navigation,act
   </View>:<View style={s.wrap}>
     <Button icon={Edit3} onPress={()=>onEdit(entry)}>Edit</Button>
     <Button icon={Trash2} kind="danger" onPress={()=>setConfirm(true)}>Delete</Button>
+    <Button icon={StickyNote} onPress={()=>{setNoteError('');setNoteDraft(entry.note);}}>{entry.note?'Edit notes':'Add notes'}</Button>
   </View>);
   return <FullScreen onClose={sharePreview?()=>setSharePreview(null):onClose}
     header={(!entry||sharePreview)?<View style={s.row}><IconButton label="Back" icon={ArrowLeft} onPress={()=>sharePreview?setSharePreview(null):onClose()}/>
@@ -215,12 +283,12 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,navigation,act
     {error&&<Notice onRetry={!entry?()=>reload(generation+1):undefined}>{error}</Notice>}
     {entry&&<>
       {!!actions&&!sharePreview&&management}
-      {!sharePreview&&<ReceiptArtwork title="Transaction receipt" row={entry} close={onClose}/>}
+      {!sharePreview&&<ReceiptArtwork title="Transaction receipt" row={entry} close={onClose} showReference/>}
       <View ref={exportCard} collapsable={false} style={{backgroundColor:c.bg,gap:8,padding:sharePreview?8:0}}>
-        {sharePreview&&<ReceiptArtwork title="Transaction receipt" row={entry}/>}
-        <ReceiptDetails row={entry} ledger={ledger} privateFields={!sharePreview}/>
+        {sharePreview&&<ReceiptArtwork title="Transaction receipt" row={entry} showReference/>}
+        <ReceiptDetails row={entry} ledger={ledger} privateFields={!sharePreview} includeNote={sharePreview!=='share'}/>
       </View>
-      {sharePreview?<><T size={12} tone="muted">Notes and account suffixes are hidden.</T>
+      {sharePreview?<><T size={12} tone="muted">{sharePreview==='download'?'Saved notes appear in the downloaded image. Account suffixes are hidden.':'Notes and account suffixes are hidden.'}</T>
         <Button icon={sharePreview==='share'?Share2:Download} disabled={sharing} kind="primary" onPress={()=>void share(sharePreview==='download')}>
           {sharing?'Preparing…':sharePreview==='share'?'Share image':'Download image'}
         </Button>
