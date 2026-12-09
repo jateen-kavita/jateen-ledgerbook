@@ -1,6 +1,6 @@
 import {randomUUID,randomBytes} from 'node:crypto';
 import type {Query} from './db';
-import {entryKindLabel,isBankPaymentMethod,type Account,type Category,type Entry,type EntryInput,type Ledger,type Method,kinds,maxPaise,today,validDate} from '../shared/ledger';
+import {entryKindLabel,isBankPaymentMethod,type Account,type Category,type Entry,type EntryInput,type Ledger,type Method,type TransactionRow,kinds,maxPaise,today,validDate} from '../shared/ledger';
 
 export class RequestError extends Error {
   constructor(public status:number,message:string){super(message);}
@@ -104,11 +104,16 @@ export async function writeEntry(tx:Query, owner:string, input:EntryInput, previ
   }
   return receipt(tx,owner,values[1] as string);
 }
-export function csv(ledger:Ledger, rows:Entry[]) {
+export function csv(ledger:Ledger, rows:TransactionRow[]) {
   const quote=(value:string|number)=>'"'+String(value).replace(/^[=+\-@\t\r\n]/,prefix=>typeof value==='string'?"'"+prefix:prefix).replaceAll('"','""')+'"';
   const lines:(string|number)[][]=[['Date','Reference','Type','Amount (INR)','Account','Destination','Category','Payment method','Merchant','Note']];
-  for(const row of rows) lines.push([row.date,row.reference,entryKindLabel(row.kind,ledger.methods.find(method=>method.id===row.methodId)),row.amount/100,
-    ledger.accounts.find(x=>x.id===row.accountId)?.name??'',ledger.accounts.find(x=>x.id===row.destinationId)?.name??'',
-    ledger.categories.find(x=>x.id===row.categoryId)?.name??'',ledger.methods.find(x=>x.id===row.methodId)?.name??'',row.merchant,row.note]);
+  for(const row of rows) {
+    const method=ledger.methods.find(item=>item.id===row.methodId);
+    const bank=ledger.accounts.find(item=>item.id===row.accountId);
+    const type=row.repaymentSide?entryKindLabel(row.kind,method)+' · CC Repay':entryKindLabel(row.kind,method);
+    lines.push([row.date,row.reference,type,row.amount/100,
+      (row.repaymentSide==='card'?method?.name:bank?.name)??'',ledger.accounts.find(x=>x.id===row.destinationId)?.name??'',
+      ledger.categories.find(x=>x.id===row.categoryId)?.name??'',method?.name??'',row.merchant,row.note]);
+  }
   return lines.map(line=>line.map(quote).join(',')).join('\r\n');
 }

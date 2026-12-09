@@ -6,6 +6,7 @@ export type CardTracking = { limit:number; consumed:number; billingDay:number|nu
 export type Method = { id:string; name:string; kind:'bank'|'card'|'cash'; archived:boolean; card?:CardTracking|null };
 export type EntryInput = { kind:Kind; amount:number; date:string; accountId:string|null; destinationId:string|null; categoryId:string|null; methodId:string|null; merchant:string; note:string; refundId:string|null };
 export type Entry = EntryInput & { id:string; reference:string; version:number; created:string };
+export type TransactionRow = Entry & { repaymentSide?:'bank'|'card' };
 export type Ledger = { accounts:Account[]; categories:Category[]; methods:Method[]; entries:Entry[]; defaultId:string|null };
 export type Filters = { start?:string; end?:string; accountId?:string; categoryId?:string; methodId?:string; kind?:string; search?:string };
 export const kinds: Record<Kind,string> = {debit:'Debit',credit:'Credit',transfer:'Transfer',refund:'Refund',settlement:'CC Repay'};
@@ -30,6 +31,11 @@ export function parsePaise(value:string, signed = false) {
   const [whole, decimals = ''] = value.replace(/^-/, '').split('.');
   return (Number(whole)*100 + Number(decimals.padEnd(2,'0'))) * (value.startsWith('-') ? -1 : 1);
 }
+export function groupAmountInput(value:string) {
+  const [whole,fraction]=value.split('.');
+  const grouped=whole.replace(/\B(?=(?:\d{2})*\d{3}$)/g,',');
+  return fraction===undefined?grouped:grouped+'.'+fraction;
+}
 export const periods = ['This Month','This Quarter','Last 6 Months','This Year','Custom'] as const;
 export type Period = typeof periods[number];
 export function rangeFor(period:Exclude<Period,'Custom'>, end = today()) {
@@ -37,21 +43,40 @@ export function rangeFor(period:Exclude<Period,'Custom'>, end = today()) {
   const startMonth = {'This Month':month,'This Quarter':Math.floor((month-1)/3)*3+1,'Last 6 Months':month-5,'This Year':1}[period];
   return {start:new Date(Date.UTC(year,startMonth-1,1)).toISOString().slice(0,10),end};
 }
-export function filterEntries(ledger:Ledger, filters:Filters) {
+function matchingEntries<T extends TransactionRow>(ledger:Ledger,filters:Filters,rows:T[]) {
   const search = filters.search?.trim().toLowerCase();
-  return ledger.entries.filter(row =>
+  return rows.filter(row =>
     (!filters.start || row.date >= filters.start) && (!filters.end || row.date <= filters.end) &&
     (!filters.accountId || row.accountId === filters.accountId || row.destinationId === filters.accountId) &&
     (!filters.categoryId || row.categoryId === filters.categoryId) &&
-    (!filters.methodId || row.methodId === filters.methodId) && (!filters.kind || row.kind === filters.kind) &&
-    (!search || [row.merchant,row.note,row.reference,ledger.categories.find(x=>x.id===row.categoryId)?.name,
+    (!filters.methodId || row.methodId === filters.methodId) &&
+    (!filters.kind || row.kind === filters.kind || (filters.kind==='settlement'&&row.repaymentSide)) &&
+    (!search || [row.merchant,row.note,row.reference,row.repaymentSide?'CC Repay':undefined,ledger.categories.find(x=>x.id===row.categoryId)?.name,
       ledger.methods.find(x=>x.id===row.methodId)?.name,...ledger.accounts.filter(x=>x.id===row.accountId||x.id===row.destinationId).map(x=>x.name)]
       .some(value=>value?.toLowerCase().includes(search))));
 }
-export function summarize(entries:Entry[]) {
+export function filterEntries(ledger:Ledger,filters:Filters) {
+  return matchingEntries(ledger,filters,ledger.entries);
+}
+export function transactionRows(ledger:Ledger,filters:Filters={}) {
+  const methods=new Map(ledger.methods.map(method=>[method.id,method]));
+  const rows=ledger.entries.flatMap<TransactionRow>(entry=>{
+    const method=entry.methodId?methods.get(entry.methodId):undefined;
+    if(entry.kind!=='settlement'||!method||!isCreditCardMethod(method))return [entry];
+    // Both postings share the saved repayment ID so edits, retries and deletes stay atomic.
+    return [
+      {...entry,kind:'debit',repaymentSide:'bank',methodId:null},
+      {...entry,kind:'credit',repaymentSide:'card',accountId:null},
+    ];
+  });
+  return matchingEntries(ledger,filters,rows);
+}
+export const transactionRowKey=(row:TransactionRow)=>row.repaymentSide?row.id+':'+row.repaymentSide:row.id;
+export function summarize(entries:TransactionRow[]) {
   let income=0, gross=0, refunds=0;
   const categories:Record<string,number> = {};
   for(const row of entries) {
+    if(row.repaymentSide)continue;
     if(row.kind==='credit') income+=row.amount;
     if(row.kind==='debit') gross+=row.amount;
     if(row.kind==='refund') refunds+=row.amount;

@@ -3,7 +3,7 @@ import {Platform,Pressable,ScrollView,Text,TextInput,View,type TextStyle} from '
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import {CalendarDays,CreditCard,Delete,RotateCcw,X} from 'lucide-react-native';
-import {dateLabel,inr,isBankPaymentMethod,isCreditCardMethod,kinds,parsePaise,today,validDate,type Entry,type EntryInput,type Kind,type Ledger} from '../shared/ledger';
+import {dateLabel,groupAmountInput,inr,isBankPaymentMethod,isCreditCardMethod,kinds,parsePaise,today,validDate,type Entry,type EntryInput,type Kind,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {Button,Chip,DateField,FullScreen,IconButton,Label,Notice,PaymentMethodRow,Segments,T,categoryIcon,dark,font,s,useTheme} from './ui';
 import {SlideToSave} from './SlideToSave';
@@ -115,9 +115,10 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
       value={selectableKind} onChange={setType} rounded/>
     <IconButton icon={CalendarDays} label={`Transaction date, ${dateLabel(date,true)}`} onPress={()=>{if(!editLocked)setShowDate(!showDate);}}/>
   </View>;
+  const displayAmount=groupAmountInput(value);
   const amountStyle:TextStyle={width:'100%',color:value?c.text:c.dim,fontFamily:font.display,
     fontVariant:['tabular-nums'],textAlign:'center',
-    fontSize:Math.min(48,Math.floor(amountWidth/((Math.max(1,value.length)+1.5)*.72)))};
+    fontSize:Math.min(48,Math.floor(amountWidth/((Math.max(1,displayAmount.length)+1.5)*.72)))};
   return <FullScreen onClose={close} header={header} scrollEnabled={!slideDragging}>
     {showDate&&<DateField label="Transaction date" value={date} onChange={next=>{if(!editLocked)setDate(next);}} onDismiss={()=>setShowDate(false)}/>}
     <View style={{flexGrow:1,justifyContent:'space-evenly',gap:19,paddingVertical:12}}>
@@ -125,12 +126,12 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
       <Label tone={tone}>{kind==='debit'?'Log expense':`Log ${kinds[kind].toLowerCase()}`}{context?` · ${context}`:''}</Label>
       <View onLayout={event=>setAmountWidth(event.nativeEvent.layout.width)} style={{width:'100%',minHeight:52,justifyContent:'center'}}>
         {Platform.OS==='web'?
-          <TextInput accessibilityLabel="Amount" editable={!editLocked} inputMode="decimal" value={value?`₹${value}`:''}
+          <TextInput accessibilityLabel="Amount" editable={!editLocked} inputMode="decimal" value={value?`₹${displayAmount}`:''}
             placeholder="₹0" placeholderTextColor={c.dim} selectTextOnFocus onChangeText={input=>{
-              const next=input.replace(/^₹/,'');
+              const next=input.replace(/^₹/,'').replaceAll(',','');
               if(/^\d{0,9}(\.\d{0,2})?$/.test(next))setValue(next.startsWith('.')?'0'+next:next);
             }} style={amountStyle}/>:
-          <Text accessibilityLabel={`Amount, ₹${value||'0'}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.5} style={amountStyle}>₹{value||'0'}</Text>}
+          <Text accessibilityLabel={`Amount, ₹${displayAmount||'0'}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.5} style={amountStyle}>₹{displayAmount||'0'}</Text>}
       </View>
       <TextInput accessibilityLabel="Merchant or subcategory" value={merchant} editable={!editLocked} onChangeText={setMerchant} maxLength={100}
         placeholder="Merchant or subcategory" placeholderTextColor={c.muted} style={{width:'84%',maxWidth:290,minHeight:38,textAlign:'center',paddingHorizontal:12,borderRadius:20,
@@ -138,14 +139,17 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
       {!!merchant&&!!merchants.length&&<View style={[s.wrap,{justifyContent:'center'}]}>{merchants.map(name=><Chip key={name} label={name} onPress={()=>{if(!editLocked)setMerchant(name);}}/>)}</View>}
     </View>
     <View style={{gap:7}}>
-        {(kind==='debit'||kind==='refund')&&<PaymentMethodRow methods={activeMethods} value={method} onChange={chooseMethod}/>}
-        {kind!=='transfer'&&<View style={[s.wrap,{justifyContent:'center',gap:5}]}>
+        {(kind==='debit'||kind==='refund')&&<View style={{gap:7}}>
+          <Label>Payment method</Label>
+          <PaymentMethodRow methods={activeMethods} value={method} onChange={chooseMethod}/>
+        </View>}
+        {kind!=='transfer'&&<View style={{gap:7}}><Label>{selectableKind==='credit'?'Credit type':'Category'}</Label><View style={[s.wrap,{gap:5}]}>
           {(selectableKind==='credit'?ledger.categories.filter(x=>(!x.archived||x.id===entry?.categoryId)&&x.kind==='credit'):activeCategories).map(x=>
             <Chip key={x.id} label={x.name} icon={categoryIcon(x.name)} color={c[tone]} selected={(kind==='debit'||kind==='credit')&&category===x.id}
               onPress={()=>{if(!editLocked){if(selectableKind==='credit')setType('credit');setCategory(x.id);}}}/>)}
           {selectableKind==='credit'&&<Chip label="Refund" icon={RotateCcw} color={c.teal} selected={kind==='refund'} onPress={()=>{if(kind!=='refund')setType('refund');}}/>}
           {selectableKind==='credit'&&<Chip label="CC Repay" icon={CreditCard} color={c.teal} selected={kind==='settlement'} onPress={()=>setType('settlement')}/>}
-        </View>}
+        </View></View>}
         {kind==='settlement'&&<View style={{gap:7}}>
           <Label>Credit card</Label>
           {repayCards.length?<PaymentMethodRow methods={repayCards} label="Credit card to repay" value={repayCard} onChange={id=>{if(!editLocked)setRepayCard(id);}}/>
@@ -159,8 +163,8 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
           {available.filter(x=>x.id!==bank).map(x=><Chip key={x.id} label={x.name} selected={destination===x.id} onPress={()=>{if(!editLocked)setDestination(x.id);}}/>)}
         </View></View>}
         {kind==='refund'&&<View style={{gap:7}}>
-          {!linked&&<View style={s.wrap}>{activeCategories.map(x=><Chip key={x.id} label={x.name} icon={categoryIcon(x.name)} color={c.teal}
-            selected={category===x.id} onPress={()=>{if(!editLocked)setCategory(x.id);}}/>)}</View>}
+          {!linked&&<><Label>Expense category</Label><View style={s.wrap}>{activeCategories.map(x=><Chip key={x.id} label={x.name} icon={categoryIcon(x.name)} color={c.teal}
+            selected={category===x.id} onPress={()=>{if(!editLocked)setCategory(x.id);}}/>)}</View></>}
           <Button onPress={()=>setShowRefunds(!showRefunds)}>{linked?`Linked to ${linked.merchant||linked.reference}`:'Link original expense'}</Button>
           {showRefunds&&<ScrollView style={{maxHeight:150}} nestedScrollEnabled contentContainerStyle={{gap:6}}>
             <Chip label="No linked expense" selected={!refund} onPress={()=>{if(!editLocked){setRefund('');setShowRefunds(false);}}}/>

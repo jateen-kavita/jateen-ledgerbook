@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import test from 'node:test';
-import {accountBalance,cardActivity,cardConsumed,filterEntries,isCreditCardMethod,parsePaise,rangeFor,summarize,today,validDate,type Entry,type EntryInput,type Ledger} from '../shared/ledger';
+import {accountBalance,cardActivity,cardConsumed,filterEntries,groupAmountInput,isCreditCardMethod,parsePaise,rangeFor,summarize,today,transactionRows,validDate,type Entry,type EntryInput,type Ledger,type TransactionRow} from '../shared/ledger';
 import {handler} from '../server/handler';
 import {localDatabase} from '../server/local-db';
 import {createPrivateUser} from '../server/security';
@@ -11,6 +11,10 @@ test('Rupee amounts and Kolkata date boundaries',()=>{
   assert.equal(parsePaise('0.01'),1);
   assert.equal(parsePaise('1.005'),null);
   assert.equal(parsePaise('-12.50',true),-1250);
+  assert.equal(groupAmountInput('1000'),'1,000');
+  assert.equal(groupAmountInput('107239.00'),'1,07,239.00');
+  assert.equal(groupAmountInput('107239.'),'1,07,239.');
+  assert.equal(groupAmountInput(''),'');
   assert.equal(validDate('2026-02-29'),false);
   assert.equal(today(new Date('2026-12-31T18:30:00Z')),'2027-01-01');
   assert.deepEqual(rangeFor('This Quarter','2027-01-01'),{start:'2027-01-01',end:'2027-01-01'});
@@ -85,7 +89,20 @@ test('Private API reconciles balances, guards edits and isolates sessions',async
   assert.equal(usage(repaidLedger),2885000);
   assert.equal(accountBalance(repaidLedger.accounts[0],repaidLedger.entries,date).balance,-22900);
   assert.deepEqual(summarize(repaidLedger.entries),summarize(ledger.entries));
+  const postingRows=transactionRows(repaidLedger,{search:'CC Repay'});
+  assert.deepEqual(postingRows.map(row=>[row.id,row.kind,row.repaymentSide,row.accountId,row.methodId]),
+    [[repay.id,'debit','bank',a.id,null],[repay.id,'credit','card',null,card]]);
+  assert.deepEqual(transactionRows(repaidLedger,{search:'CC Repay',kind:'debit',accountId:a.id}),[postingRows[0]]);
+  assert.deepEqual(transactionRows(repaidLedger,{search:'CC Repay',kind:'credit',methodId:card}),[postingRows[1]]);
+  assert.deepEqual(summarize(transactionRows(repaidLedger)),summarize(ledger.entries));
+  const repaymentPage=await call<{rows:TransactionRow[];total:number}>('entries?search=CC+Repay');
+  assert.deepEqual(repaymentPage.rows,postingRows);
+  assert.equal(repaymentPage.total,2);
+  const repaymentCsv=await call<string>('export?search=CC+Repay');
+  assert.match(repaymentCsv,/"Debit · CC Repay","240","First bank"/);
+  assert.match(repaymentCsv,/"Credit · CC Repay","240","OneCard"/);
   await call('entries/'+repay.id,'DELETE',{version:repay.version});
+  assert.deepEqual(transactionRows(await call<Ledger>('ledger'),{search:'CC Repay'}),[]);
   await call('preferences/methods','POST',{name:'HDFC Debit Card',kind:'card'});
   const debitMethod=(await call<Ledger>('ledger')).methods.find(item=>item.name==='HDFC Debit Card')!;
   const debitCardSpend=await add({methodId:debitMethod.id,amount:500,accountId:a.id,merchant:'Debit card purchase'});

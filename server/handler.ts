@@ -1,5 +1,5 @@
 import {randomUUID,randomBytes} from 'node:crypto';
-import {accountBalance,cardActivity,colors,filterEntries,isCreditCardMethod,maxPaise,summarize,validDate,today,type EntryInput,type Filters} from '../shared/ledger';
+import {accountBalance,cardActivity,colors,filterEntries,isCreditCardMethod,maxPaise,summarize,transactionRows,validDate,today,type EntryInput,type Filters} from '../shared/ledger';
 import type {Database,Query} from './db';
 import {digest,session,throttle,verifyPassword,hashPassword,createPrivateUser} from './security';
 import {check,csv,entryInput,id,loadLedger,receipt,RequestError,text,writeAccount,writeEntry} from './records';
@@ -109,8 +109,9 @@ export function handler(db:Database,{demo=false}:{demo?:boolean}={}) {
         if(resource==='entries' && action){id(action);return json(await receipt(db,owner,action));}
         const ledger=await loadLedger(db,owner);
         if(resource==='ledger') return json(ledger);
-        const rows=filterEntries(ledger,queryFilters(url));
-        if(resource==='reports') return json({...summarize(rows),accounts:ledger.accounts.map(account=>({...account,...accountBalance(account,ledger.entries)}))});
+        const filters=queryFilters(url);
+        if(resource==='reports') return json({...summarize(filterEntries(ledger,filters)),accounts:ledger.accounts.map(account=>({...account,...accountBalance(account,ledger.entries)}))});
+        const rows=transactionRows(ledger,filters);
         if(resource==='entries') {
           const offset=Math.max(0,parseInt(url.searchParams.get('offset')??'0',10)||0);
           return json({rows:rows.slice(offset,offset+50),total:rows.length,summary:summarize(rows),next:offset+50<rows.length?offset+50:null});

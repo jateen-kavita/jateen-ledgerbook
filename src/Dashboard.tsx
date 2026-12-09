@@ -2,11 +2,11 @@ import React,{useState} from 'react';
 import {Pressable,View} from 'react-native';
 import {ArrowLeft,ArrowRight,CalendarDays,ChevronDown,ChevronUp,Pencil,ReceiptText,Trash2} from 'lucide-react-native';
 import Svg,{Circle,Path} from 'react-native-svg';
-import {dateLabel,entryKindLabel,filterEntries,inr,periods,rangeFor,signedAmount,summarize,today,validDate,type Entry,type Ledger,type Period} from '../shared/ledger';
+import {dateLabel,entryKindLabel,filterEntries,inr,periods,rangeFor,signedAmount,summarize,today,transactionRowKey,transactionRows,validDate,type Entry,type Ledger,type Period,type TransactionRow} from '../shared/ledger';
 import {Button,Card,Chip,DateField,Empty,FullScreen,IconButton,IconTile,Label,Notice,PaymentTag,Sheet,T,entryIcon,s,useMedium,useTheme} from './ui';
 
 const amountTone=(entry:Entry)=>entry.kind==='credit'||entry.kind==='refund'?'teal':entry.kind==='transfer'?'muted':'coral';
-export function EntryRow({entry,ledger,onPress,onLongPress,showDate=true,last=false}:{entry:Entry;ledger:Ledger;onPress:()=>void;onLongPress?:()=>void;showDate?:boolean;last?:boolean}) {
+export function EntryRow({entry,ledger,onPress,onLongPress,showDate=true,last=false}:{entry:TransactionRow;ledger:Ledger;onPress:()=>void;onLongPress?:()=>void;showDate?:boolean;last?:boolean}) {
   const c=useTheme();
   const category=ledger.categories.find(x=>x.id===entry.categoryId);
   const method=ledger.methods.find(x=>x.id===entry.methodId);
@@ -15,8 +15,9 @@ export function EntryRow({entry,ledger,onPress,onLongPress,showDate=true,last=fa
   const Icon=entryIcon(entry,category?.name);
   const color=category?.kind==='debit'&&entry.kind==='debit'?category.color:c[amountTone(entry)];
   const type=entryKindLabel(entry.kind,method);
-  const title=entry.merchant||(entry.kind==='transfer'?`${account?.name??'Bank'} → ${destination?.name??'Bank'}`:category?.name??type);
-  const meta=[category?.name??type,account?.name].filter(Boolean).join(' · ');
+  const title=entry.repaymentSide==='bank'?'CC Repay · Bank debit':entry.repaymentSide==='card'?'CC Repay · Card credit'
+    :entry.merchant||(entry.kind==='transfer'?`${account?.name??'Bank'} → ${destination?.name??'Bank'}`:category?.name??type);
+  const meta=entry.repaymentSide==='card'?method?.name:[category?.name??type,account?.name].filter(Boolean).join(' · ');
   return <Pressable accessibilityRole="button" accessibilityLabel={`${title}, ${signedAmount(entry)}, ${dateLabel(entry.date,true)}`} onPress={onPress} onLongPress={onLongPress}
     style={({hovered,pressed}:{hovered?:boolean;pressed:boolean})=>[s.between,{paddingVertical:9,paddingHorizontal:11,borderBottomWidth:last?0:1,borderBottomColor:c.border,backgroundColor:hovered||pressed?c.raised:'transparent'}]}>
     <View style={[s.row,{flex:1,minWidth:0,gap:12}]}>
@@ -140,7 +141,7 @@ export function Dashboard({ledger,openEntry,editEntry,deleteEntry,viewAll,add}:{
   const label=`${dateLabel(range.start)} – ${dateLabel(range.end,true)}`;
   const entries=filterEntries(ledger,range);
   const {spending,categories}=summarize(entries);
-  const recent=ledger.entries.slice(0,5);
+  const recent=transactionRows(ledger).slice(0,5);
   const detail=entries.filter(row=>row.categoryId===categoryId&&(row.kind==='debit'||row.kind==='refund'));
   const closeCategory=()=>setCategoryId('');
   const recentList=<View style={{gap:8}}>
@@ -149,12 +150,13 @@ export function Dashboard({ledger,openEntry,editEntry,deleteEntry,viewAll,add}:{
       <Button onPress={viewAll} icon={ArrowRight} kind="ghost" style={{minHeight:34,paddingVertical:4,paddingHorizontal:3}}>View all</Button>
     </View>
     <Card style={{overflow:'hidden'}}>{recent.map((entry,i)=>{
-      const expanded=entryActions===entry.id;
-      return <View key={entry.id} style={{borderBottomWidth:i===recent.length-1?0:1,borderBottomColor:c.border,backgroundColor:expanded?c.raised:undefined}}>
+      const key=transactionRowKey(entry);
+      const expanded=entryActions===key;
+      return <View key={key} style={{borderBottomWidth:i===recent.length-1?0:1,borderBottomColor:c.border,backgroundColor:expanded?c.raised:undefined}}>
         <EntryRow entry={entry} ledger={ledger} onPress={()=>{setEntryActions('');openEntry(entry.id);}}
-          onLongPress={()=>setEntryActions(expanded?'':entry.id)} last/>
+          onLongPress={()=>setEntryActions(expanded?'':key)} last/>
         {expanded&&<View style={[s.wrap,{justifyContent:'flex-end',paddingHorizontal:11,paddingBottom:9}]}>
-          <Button icon={Pencil} onPress={()=>{setEntryActions('');editEntry(entry);}}>Edit</Button>
+          <Button icon={Pencil} onPress={()=>{setEntryActions('');const saved=ledger.entries.find(row=>row.id===entry.id);if(saved)editEntry(saved);}}>Edit</Button>
           <Button icon={Trash2} kind="danger" onPress={()=>{setEntryActions('');deleteEntry(entry.id);}}>Delete</Button>
         </View>}
       </View>;

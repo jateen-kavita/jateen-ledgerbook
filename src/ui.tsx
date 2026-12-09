@@ -83,7 +83,7 @@ export function Chip({label,selected,onPress,icon:Icon,color,tinted=false,single
   const accent=color??c.accent;
   const colored=selected||tinted;
   return <Pressable accessibilityRole="button" accessibilityState={{selected:!!selected}} onPress={onPress} style={({pressed,hovered}: {pressed:boolean;hovered?:boolean})=>[s.chip,{flexShrink:singleLine?0:undefined,opacity:pressed?.7:1,borderColor:selected?accent+(tinted?'B0':'80'):tinted?accent+'60':c.border,backgroundColor:selected?accent+(tinted?'30':'1F'):tinted?accent+'12':hovered?c.edge:c.raised}]}>
-    {Icon?<Icon size={14} color={colored?accent:c.muted}/>:tinted&&<View style={{width:5,height:5,borderRadius:3,backgroundColor:accent}}/>}
+    {Icon&&<Icon size={14} color={colored?accent:c.muted}/>}
     <T size={12} lines={singleLine?1:undefined} style={colored?{color:accent}:undefined} tone="muted" weight={selected&&tinted?'bold':'medium'}>{label}</T>
   </Pressable>;
 }

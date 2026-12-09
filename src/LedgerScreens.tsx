@@ -1,7 +1,7 @@
 import React,{useState} from 'react';
 import {Pressable,TextInput,View} from 'react-native';
 import {ArrowLeftRight,CalendarDays,ChevronDown,CreditCard,Download,Eye,EyeOff,Info,Landmark,Plus,ReceiptText,Search,Tags} from 'lucide-react-native';
-import {accountBalance,cardActivity,cardConsumed,dateLabel,filterEntries,inr,isCreditCardMethod,kinds,parsePaise,today,validDate,type Account,type Filters,type Kind,type Ledger,type Method} from '../shared/ledger';
+import {accountBalance,cardActivity,cardConsumed,dateLabel,inr,isCreditCardMethod,kinds,parsePaise,today,transactionRowKey,transactionRows,validDate,type Account,type Filters,type Kind,type Ledger,type Method} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {CashFlow,EntryRow} from './Dashboard';
 import {Button,Card,Chip,DateField,Empty,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,font,paymentColor,s,useMedium,useTheme} from './ui';
@@ -13,7 +13,7 @@ export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:L
   const [panel,setPanel]=useState<'date'|'accountId'|'categoryId'|'kind'|null>(null);
   const [error,setError]=useState('');
   const [limit,setLimit]=useState(50);
-  const matches=filterEntries(ledger,filters);
+  const matches=transactionRows(ledger,filters);
   const groups=new Map<string,typeof matches>();
   for(const row of matches.slice(0,limit)) groups.set(row.date,[...(groups.get(row.date)??[]),row]);
   const count=Object.entries(filters).filter(([key,value])=>key!=='search'&&value).length;
@@ -50,7 +50,8 @@ export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:L
     {[...groups].map(([date,rows])=><View key={date} style={{gap:8}}>
       <View style={s.between}><T size={12} tone="muted" weight="mono">{dateLabel(date,true)}</T>
         <T size={11} tone="muted" weight="mono">{rows.length} {rows.length===1?'entry':'entries'}</T></View>
-      <Card style={{overflow:'hidden'}}>{rows.map((row,i)=><EntryRow key={row.id} entry={row} ledger={ledger} showDate={false} last={i===rows.length-1} onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>)}</Card>
+      <Card style={{overflow:'hidden'}}>{rows.map((row,i)=><EntryRow key={transactionRowKey(row)} entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
+        onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>)}</Card>
     </View>)}
     {matches.length>limit&&<Button onPress={()=>setLimit(limit+50)}>Load more transactions</Button>}
     {!matches.length&&<Card><Empty icon={ReceiptText} title={ledger.entries.length?'No matching transactions':'No transactions yet'}

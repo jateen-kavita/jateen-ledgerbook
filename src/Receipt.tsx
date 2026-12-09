@@ -5,7 +5,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import {captureRef} from 'react-native-view-shot';
 import {ArrowLeft,BadgeCheck,CalendarDays,CreditCard,Download,Edit3,House,Landmark,ReceiptText,Share2,StickyNote,Tags,Trash2} from 'lucide-react-native';
-import {dateLabel,entryKindLabel,isCreditCardMethod,signedAmount,type Entry,type Filters,type Ledger} from '../shared/ledger';
+import {dateLabel,entryKindLabel,inr,isCreditCardMethod,signedAmount,type Entry,type Filters,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {Busy,Button,Card,FullScreen,IconButton,IconTile,Label,Notice,T,categoryIcon,font,paymentColor,s,useTheme} from './ui';
 
@@ -40,11 +40,14 @@ function details(row:Entry,ledger:Ledger,privateFields=false,includeNote=private
   const card=!row.accountId&&method?.kind==='card'?method:undefined;
   const displayAccount=byId?byId.name+(privateFields&&byId.suffix?' •••• '+byId.suffix:'')
     :card?`${isCreditCardMethod(card)?'Credit card':'Debit card'} – ${card.name}`:'Outside tracked banks';
+  const repayment=row.kind==='settlement'&&method&&isCreditCardMethod(method);
   return [
     ['Date',dateLabel(row.date,true)],['Type',entryKindLabel(row.kind,method)],['Merchant',row.merchant],
     ['Category',ledger.categories.find(x=>x.id===row.categoryId)?.name],
     ['Payment method',method?.name],
     [row.destinationId?'From bank':card?'Account':'Bank account',displayAccount],
+    ['Bank debit',repayment?'−'+inr(row.amount):undefined],
+    ['Card credit',repayment?'+'+inr(row.amount):undefined],
     ['To bank',to?to.name+(privateFields&&to.suffix?' •••• '+to.suffix:''):undefined],
     ['Original expense',row.refundId?ledger.entries.find(x=>x.id===row.refundId)?.reference:undefined],
     ['Note',includeNote?row.note:undefined]
@@ -136,6 +139,12 @@ function ReceiptDetails({row,ledger,privateFields,includeNote=privateFields}:{ro
         </View>
       </View>
     </Card>
+    {!!pairs['Card credit']&&<Card style={{padding:12,gap:8}}>
+      <View style={s.between}><View style={{flex:1}}><T size={12} tone="muted">Bank debit</T><T size={14}>{account}</T></View>
+        <T size={15} tone="coral" weight="bold">{pairs['Bank debit']}</T></View>
+      <View style={s.between}><View style={{flex:1}}><T size={12} tone="muted">Card credit</T><T size={14}>{pairs['Payment method']}</T></View>
+        <T size={15} tone="teal" weight="bold">{pairs['Card credit']}</T></View>
+    </Card>}
     <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
       {metadata.map(({label,value,icon,color})=><Card key={label} style={{width:'48.4%',flexGrow:1,padding:9}}>
         <View style={[s.row,{gap:7,minHeight:47}]}>
@@ -265,7 +274,8 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
     </FullScreen>;
   }
   const management=entry&&(confirm?<View style={{gap:8}}>
-    <T tone="muted">Delete this transaction and update the affected balances?</T>
+    <T tone="muted">{entry.kind==='settlement'&&ledger.methods.some(method=>method.id===entry.methodId&&isCreditCardMethod(method))
+      ?'Delete this repayment and reverse both balance changes?':'Delete this transaction and update the affected balances?'}</T>
     <View style={s.wrap}>
       <Button kind="danger" disabled={deleting} onPress={()=>void remove()}>{deleting?'Deleting…':'Delete transaction'}</Button>
       <Button disabled={deleting} onPress={()=>setConfirm(false)}>Cancel</Button>
