@@ -38,14 +38,16 @@ export function SwipeRow({children,open,onOpen,onClose,onAction,hasNote,disabled
 
   function move(dx:number) {
     const start=latest.current.open?-latest.current.tray:0;
-    const next=Math.max(-latest.current.tray-24,Math.min(0,start+dx));
+    const raw=start+dx;
+    const next=raw>0?Math.min(28,raw*.25):Math.max(-latest.current.tray-24,raw);
     position.current=next;
     offset.setValue(next);
   }
   function release(vx:number) {
     dragging.current=false;
     const {tray}=latest.current;
-    const shouldOpen=vx<-.35||(vx<.35&&position.current<-tray*.4);
+    const wasOpen=latest.current.open;
+    const shouldOpen=vx<-.35||(vx<.35&&(wasOpen?position.current<-tray*.75:position.current<-tray*.4));
     animate(shouldOpen?-tray:0);
     if(shouldOpen&&!latest.current.open){
       if(Platform.OS!=='web')void Haptics.selectionAsync().catch(()=>{});
@@ -94,13 +96,13 @@ export function SwipeRow({children,open,onOpen,onClose,onAction,hasNote,disabled
 
   const colors:Record<SwipeAction,string>={share:c.accent,download:c.teal,notes:c.netFlow,edit:editColor(c),delete:c.coral};
   const each=tray/order.length;
-  return <View onLayout={event=>setWidth(event.nativeEvent.layout.width)} style={{overflow:'hidden'}}>
+  return <View {...webEvents} onLayout={event=>setWidth(event.nativeEvent.layout.width)} style={[{overflow:'hidden'},webStyle]}>
     <View accessibilityElementsHidden={!open} importantForAccessibility={open?'auto':'no-hide-descendants'}
       style={{position:'absolute',top:0,bottom:0,right:0,width:tray,flexDirection:'row',backgroundColor:c.raised}}>
       {order.map((action,index)=>{
         const Icon=icons[action];const color=colors[action];
         return <Pressable key={action} accessibilityRole="button" accessibilityLabel={action==='notes'&&hasNote?'Edit notes':labels[action]}
-          onPress={()=>{latest.current.onClose();onAction(action);}}
+          onPress={()=>{if(suppressPress.current)return;latest.current.onClose();onAction(action);}}
           style={({pressed})=>({width:each,alignItems:'center',justifyContent:'center',gap:5,
             borderLeftWidth:index?1:0,borderLeftColor:c.border,backgroundColor:pressed?color+'33':action==='delete'?color+'1F':'transparent'})}>
           <View style={{width:30,height:30,borderRadius:15,alignItems:'center',justifyContent:'center',backgroundColor:color+'24',borderWidth:1,borderColor:color+'55'}}>
@@ -110,7 +112,7 @@ export function SwipeRow({children,open,onOpen,onClose,onAction,hasNote,disabled
         </Pressable>;
       })}
     </View>
-    <Animated.View {...webEvents} style={[{transform:[{translateX:offset}],backgroundColor:c.surface},webStyle]}>
+    <Animated.View style={{transform:[{translateX:offset}],backgroundColor:c.surface}}>
       <View pointerEvents={open?'box-only':'auto'} onStartShouldSetResponderCapture={()=>{
         if(suppressPress.current)return true;
         if(latest.current.open){latest.current.onClose();return true;}

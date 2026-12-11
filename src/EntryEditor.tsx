@@ -1,11 +1,11 @@
-import React,{useRef,useState} from 'react';
-import {Platform,Pressable,ScrollView,Text,TextInput,View,type TextStyle} from 'react-native';
+import React,{useEffect,useRef,useState} from 'react';
+import {Animated,Platform,Pressable,ScrollView,Text,TextInput,View,type TextStyle} from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import {CalendarDays,CreditCard,Delete,RotateCcw,X} from 'lucide-react-native';
 import {dateLabel,groupAmountInput,inr,isBankPaymentMethod,isCreditCardMethod,kinds,parsePaise,today,validDate,type Entry,type EntryInput,type Kind,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
-import {Button,Chip,DateField,FullScreen,IconButton,Label,Notice,PaymentMethodRow,Segments,T,categoryIcon,dark,font,s,useTheme} from './ui';
+import {Button,Chip,DateField,FadeIn,FullScreen,IconButton,Label,Notice,PaymentMethodRow,Segments,T,categoryIcon,dark,font,s,useReducedMotion,useTheme} from './ui';
 import {SlideToSave} from './SlideToSave';
 
 const keys=['1','2','3','4','5','6','7','8','9','.','0','⌫'];
@@ -116,6 +116,13 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
     <IconButton icon={CalendarDays} label={`Transaction date, ${dateLabel(date,true)}`} onPress={()=>{if(!editLocked)setShowDate(!showDate);}}/>
   </View>;
   const displayAmount=groupAmountInput(value);
+  const reduced=useReducedMotion();
+  const [pop]=useState(()=>new Animated.Value(1));
+  useEffect(()=>{
+    if(reduced)return;
+    pop.setValue(1.06);
+    Animated.spring(pop,{toValue:1,useNativeDriver:Platform.OS!=='web',speed:30,bounciness:10}).start();
+  },[value,kind]);
   const amountStyle:TextStyle={width:'100%',color:value?c.text:c.dim,fontFamily:font.display,
     fontVariant:['tabular-nums'],textAlign:'center',
     fontSize:Math.min(48,Math.floor(amountWidth/((Math.max(1,displayAmount.length)+1.5)*.72)))};
@@ -123,8 +130,8 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
     {showDate&&<DateField label="Transaction date" value={date} onChange={next=>{if(!editLocked)setDate(next);}} onDismiss={()=>setShowDate(false)}/>}
     <View style={{flexGrow:1,justifyContent:'space-evenly',gap:19,paddingVertical:12}}>
     <View style={{gap:7,alignItems:'center'}}>
-      <Label tone={tone}>{kind==='debit'?'Log expense':`Log ${kinds[kind].toLowerCase()}`}{context?` · ${context}`:''}</Label>
-      <View onLayout={event=>setAmountWidth(event.nativeEvent.layout.width)} style={{width:'100%',minHeight:52,justifyContent:'center'}}>
+      <FadeIn key={kind} offset={6} duration={220}><Label tone={tone}>{kind==='debit'?'Log expense':`Log ${kinds[kind].toLowerCase()}`}{context?` · ${context}`:''}</Label></FadeIn>
+      <Animated.View onLayout={event=>setAmountWidth(event.nativeEvent.layout.width)} style={{width:'100%',minHeight:52,justifyContent:'center',transform:[{scale:pop}]}}>
         {Platform.OS==='web'?
           <TextInput accessibilityLabel="Amount" editable={!editLocked} inputMode="decimal" value={value?`₹${displayAmount}`:''}
             placeholder="₹0" placeholderTextColor={c.dim} selectTextOnFocus onChangeText={input=>{
@@ -132,13 +139,13 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
               if(/^\d{0,9}(\.\d{0,2})?$/.test(next))setValue(next.startsWith('.')?'0'+next:next);
             }} style={amountStyle}/>:
           <Text accessibilityLabel={`Amount, ₹${displayAmount||'0'}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.5} style={amountStyle}>₹{displayAmount||'0'}</Text>}
-      </View>
+      </Animated.View>
       <TextInput accessibilityLabel="Merchant or subcategory" value={merchant} editable={!editLocked} onChangeText={setMerchant} maxLength={100}
         placeholder="Merchant or subcategory" placeholderTextColor={c.muted} style={{width:'84%',maxWidth:290,minHeight:38,textAlign:'center',paddingHorizontal:12,borderRadius:20,
         borderWidth:1,borderColor:c.border,backgroundColor:c.surface,color:c.text,fontFamily:font.regular,fontSize:13}}/>
       {!!merchant&&!!merchants.length&&<View style={[s.wrap,{justifyContent:'center'}]}>{merchants.map(name=><Chip key={name} label={name} onPress={()=>{if(!editLocked)setMerchant(name);}}/>)}</View>}
     </View>
-    <View style={{gap:7}}>
+    <FadeIn key={selectableKind} offset={14} duration={260} style={{gap:7}}>
         {(kind==='debit'||kind==='refund')&&<View style={{gap:7}}>
           <Label>Payment method</Label>
           <PaymentMethodRow methods={activeMethods} value={method} onChange={chooseMethod}/>
@@ -171,7 +178,7 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
             {ledger.entries.filter(x=>x.kind==='debit').map(x=><Chip key={x.id} label={`${x.merchant||x.reference} · ${inr(x.amount)} · ${dateLabel(x.date)}`} selected={x.id===refund} onPress={()=>{if(!editLocked){setRefund(x.id);setShowRefunds(false);}}}/>)}
           </ScrollView>}
         </View>}
-    </View>
+    </FadeIn>
     </View>
     <View style={{gap:10,paddingTop:5}}>
         <View style={{flexDirection:'row',flexWrap:'wrap',gap:6,justifyContent:'space-between'}}>

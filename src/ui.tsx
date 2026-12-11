@@ -130,9 +130,27 @@ export function IconTile({icon:Icon,color,size=36}:{icon:typeof X;color:string;s
 export function Segments<K extends string>({items,value,onChange,rounded=false}:{items:ReadonlyArray<{key:K;label:string;color?:string}>;value:K;onChange:(key:K)=>void;rounded?:boolean}) {
   const c=useTheme();
   const radius=rounded?50:8;
-  return <View accessibilityRole="tablist" style={{flex:1,flexDirection:'row',gap:4,padding:4,borderRadius:radius,borderWidth:1,borderColor:c.border,backgroundColor:c.raised}}>
+  const reduced=useReducedMotion();
+  const index=items.findIndex(item=>item.key===value);
+  const [width,setWidth]=useState(0);
+  const [position]=useState(()=>new Animated.Value(Math.max(0,index)));
+  // The highlighted pill glides to the chosen option and blends into its colour.
+  useEffect(()=>{
+    if(index<0)return;
+    if(reduced){position.setValue(index);return;}
+    Animated.spring(position,{toValue:index,useNativeDriver:false,speed:18,bounciness:6}).start();
+  },[index,reduced]);
+  const gap=4,pad=4;
+  const each=width>0?(width-pad*2-gap*(items.length-1))/items.length:0;
+  const range=items.map((_,i)=>i);
+  return <View accessibilityRole="tablist" onLayout={event=>setWidth(event.nativeEvent.layout.width-2)}
+    style={{flex:1,flexDirection:'row',gap,padding:pad,borderRadius:radius,borderWidth:1,borderColor:c.border,backgroundColor:c.raised}}>
+    {index>=0&&each>0&&<Animated.View pointerEvents="none" style={{position:'absolute',top:pad,bottom:pad,left:pad,width:each,borderRadius:radius,
+      backgroundColor:items.length>1?position.interpolate({inputRange:range,outputRange:items.map(item=>item.color??c.edge)}):(items[0].color??c.edge),
+      transform:[{translateX:items.length>1?position.interpolate({inputRange:range,outputRange:range.map(i=>i*(each+gap))}):0}]}}/>}
     {items.map(item=><Pressable key={item.key} accessibilityRole="tab" accessibilityState={{selected:item.key===value}} onPress={()=>onChange(item.key)}
-      style={{flex:1,minHeight:34,borderRadius:radius,alignItems:'center',justifyContent:'center',paddingHorizontal:3,backgroundColor:item.key===value?(item.color??c.edge):'transparent'}}>
+      style={{flex:1,minHeight:34,borderRadius:radius,alignItems:'center',justifyContent:'center',paddingHorizontal:3,
+        backgroundColor:item.key===value&&each===0?(item.color??c.edge):'transparent'}}>
       <T size={12} weight="medium" tone={item.key===value?(item.color?'ink':'text'):'muted'} style={{textAlign:'center'}}>{item.label}</T>
     </Pressable>)}
   </View>;

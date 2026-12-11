@@ -52,7 +52,9 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
         <Button kind="ghost" style={{minHeight:34,paddingHorizontal:7}} icon={Download} onPress={()=>onExport(filters)}>Export CSV</Button>
       </View>
     </View>
-    {[...groups].map(([date,rows],index)=><FadeIn key={date} delay={stagger(index,55)} style={{gap:8}}>
+    {/* Re-keyed on every search or filter change so the new results fade in. */}
+    <FadeIn key={JSON.stringify(filters)} offset={8} duration={220} style={{gap:15}}>
+    {[...groups].map(([date,rows],index)=><FadeIn key={date} delay={stagger(index,40)} offset={10} duration={240} style={{gap:8}}>
       <DayHeader date={date} rows={daily.get(date)??rows}/>
       <Card style={{overflow:'hidden'}}>{rows.map((row,i)=>swipe.wrap(row,<EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
         onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>))}</Card>
@@ -61,6 +63,7 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
     {!matches.length&&<Card><Empty icon={ReceiptText} title={ledger.entries.length?'No matching transactions':'No transactions yet'}
       detail={ledger.entries.length?'Try a different search or remove a filter.':'Add a debit, credit, or transfer to begin.'}
       action={<Button onPress={ledger.entries.length?()=>setFilters({}):add}>{ledger.entries.length?'Clear search and filters':'Add a transaction'}</Button>}/></Card>}
+    </FadeIn>
     {swipe.popup}
     {panel&&<Sheet title={choices.find(choice=>choice.field===panel)?.label??'Date range'} onClose={()=>setPanel(null)}>
       {panel==='date'&&<View style={s.wrap}><DateField label="From date" optional value={draft.start??''} onChange={start=>setDraft({...draft,start})}/><DateField label="Through date" optional value={draft.end??''} onChange={end=>setDraft({...draft,end})}/></View>}

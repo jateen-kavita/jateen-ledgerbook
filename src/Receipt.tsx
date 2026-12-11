@@ -1,10 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Animated,Image,Platform,Pressable,StyleSheet,TextInput,View} from 'react-native';
+import {Animated,Easing,Image,Platform,Pressable,StyleSheet,TextInput,View} from 'react-native';
+import * as Haptics from 'expo-haptics';
 import {LinearGradient} from 'expo-linear-gradient';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import {captureRef} from 'react-native-view-shot';
-import {ArrowLeft,BadgeCheck,CalendarDays,CreditCard,Download,Edit3,House,Landmark,ReceiptText,Share2,StickyNote,Tags,Trash2} from 'lucide-react-native';
+import {ArrowLeft,BadgeCheck,CalendarDays,Check,CreditCard,Download,Edit3,House,Landmark,ReceiptText,Share2,StickyNote,Tags,Trash2} from 'lucide-react-native';
 import {dateLabel,entryKindLabel,inr,isCreditCardMethod,signedAmount,type Entry,type Filters,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {Busy,Button,Card,FadeIn,FullScreen,IconButton,IconTile,Label,Notice,PressScale,Sheet,T,categoryIcon,editColor,font,paymentColor,s,useReducedMotion,useTheme,useToast} from './ui';
@@ -266,15 +267,41 @@ function ManageButtons({hasNote,onNotes,onEdit,onDelete}:{hasNote:boolean;onNote
     </PressScale>)}
   </View>;
 }
-/** Celebratory pop-in for the "All logged" banner. */
+/** Celebratory pop-in for the "All logged" banner, with a check that bursts in over the artwork. */
 function SuccessPop({children}:{children:React.ReactNode}) {
+  const c=useTheme();
   const reduced=useReducedMotion();
+  const native=Platform.OS!=='web';
   const [value]=useState(()=>new Animated.Value(0));
+  const [check]=useState(()=>new Animated.Value(0));
+  const [ring]=useState(()=>new Animated.Value(0));
+  const [badge]=useState(()=>new Animated.Value(1));
   useEffect(()=>{
-    if(reduced){value.setValue(1);return;}
-    Animated.spring(value,{toValue:1,useNativeDriver:Platform.OS!=='web',speed:10,bounciness:9}).start();
+    if(reduced){value.setValue(1);check.setValue(1);badge.setValue(0);return;}
+    if(native)void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(()=>{});
+    Animated.sequence([
+      Animated.parallel([
+        Animated.spring(value,{toValue:1,useNativeDriver:native,speed:10,bounciness:9}),
+        Animated.sequence([Animated.delay(120),Animated.spring(check,{toValue:1,useNativeDriver:native,speed:9,bounciness:14})]),
+        Animated.sequence([Animated.delay(200),Animated.timing(ring,{toValue:1,duration:700,easing:Easing.out(Easing.cubic),useNativeDriver:native})]),
+      ]),
+      Animated.delay(650),
+      // The check then fades away so the artwork shows clearly.
+      Animated.timing(badge,{toValue:0,duration:350,easing:Easing.inOut(Easing.quad),useNativeDriver:native}),
+    ]).start();
   },[reduced]);
-  return <Animated.View style={{gap:8,opacity:value.interpolate({inputRange:[0,.5,1],outputRange:[0,1,1]}),transform:[{scale:value.interpolate({inputRange:[0,1],outputRange:[.9,1]})}]}}>{children}</Animated.View>;
+  return <Animated.View style={{gap:8,opacity:value.interpolate({inputRange:[0,.5,1],outputRange:[0,1,1]}),transform:[{scale:value.interpolate({inputRange:[0,1],outputRange:[.9,1]})}]}}>
+    {children}
+    <Animated.View pointerEvents="none" style={{position:'absolute',top:104-44,left:0,right:0,alignItems:'center',opacity:badge}}>
+      <Animated.View style={{position:'absolute',width:88,height:88,borderRadius:44,borderWidth:2,borderColor:c.teal,
+        opacity:ring.interpolate({inputRange:[0,1],outputRange:[.9,0]}),transform:[{scale:ring.interpolate({inputRange:[0,1],outputRange:[.8,1.9]})}]}}/>
+      <Animated.View style={{width:88,height:88,borderRadius:44,alignItems:'center',justifyContent:'center',backgroundColor:'#6FD7D2',
+        shadowColor:'#6FD7D2',shadowOpacity:.55,shadowRadius:18,shadowOffset:{width:0,height:0},
+        opacity:check.interpolate({inputRange:[0,.3,1],outputRange:[0,1,1]}),transform:[{scale:check}]}}>
+        <Check size={46} color="#11201F" strokeWidth={3}/>
+      </Animated.View>
+    </Animated.View>
+  </Animated.View>;
 }
 export function Saved({row,ledger,client,onHome,onReceipt,onEdit,onNotes,onDeleted}:{row:Entry;ledger:Ledger;client:LedgerClient;onHome:()=>void;onReceipt:()=>void;
   onEdit:(entry:Entry)=>void;onNotes:()=>void;onDeleted:()=>void}){

@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {AppState,Platform,Pressable,RefreshControl,ScrollView,StyleSheet,View,useColorScheme} from 'react-native';
+import {Animated,AppState,Platform,Pressable,RefreshControl,ScrollView,StyleSheet,View,useColorScheme} from 'react-native';
 import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {StatusBar} from 'expo-status-bar';
 import {useLocalSearchParams,useRouter} from 'expo-router';
@@ -16,7 +16,7 @@ import {exportCsv,Receipt,Saved} from './Receipt';
 import {Settings} from './Settings';
 import {useLedgerSession} from './session';
 import {errorText} from './client';
-import {Busy,Button,EdgeBack,IconButton,LedgerCovered,Notice,PageHeading,T,FadeIn,Theme,ToastProvider,ToastView,dark,light,s,useTheme,useToast,useWide} from './ui';
+import {Busy,Button,EdgeBack,IconButton,LedgerCovered,Notice,PageHeading,T,FadeIn,Theme,ToastProvider,ToastView,dark,light,s,useReducedMotion,useTheme,useToast,useWide} from './ui';
 
 const tabs=[
   {key:'home',label:'Home',icon:House},
@@ -52,15 +52,44 @@ function Sidebar({active,go,demo}:{active:Tab;go:(tab:Tab)=>void;demo:boolean}){
     </View>
   </View>;
 }
+/** Tab icon that gives a small lift when its tab becomes active. */
+function TabIcon({icon:Icon,active}:{icon:typeof House;active:boolean}){
+  const c=useTheme();
+  const reduced=useReducedMotion();
+  const [lift]=useState(()=>new Animated.Value(active?1:0));
+  useEffect(()=>{
+    if(reduced){lift.setValue(active?1:0);return;}
+    Animated.spring(lift,{toValue:active?1:0,useNativeDriver:Platform.OS!=='web',speed:18,bounciness:12}).start();
+  },[active,reduced]);
+  return <Animated.View style={{transform:[{translateY:lift.interpolate({inputRange:[0,1],outputRange:[0,-2]})},{scale:lift.interpolate({inputRange:[0,1],outputRange:[1,1.12]})}]}}>
+    <Icon size={18} color={active?c.accent:c.muted}/>
+  </Animated.View>;
+}
 function BottomBar({active,go,add,disabled}:{active:Tab;go:(tab:Tab)=>void;add:()=>void;disabled:boolean}){
   const c=useTheme();
   const inset=useSafeAreaInsets();
   const glass=Platform.OS==='ios'&&isGlassEffectAPIAvailable()&&isLiquidGlassAvailable();
+  // The active-tab highlight slides between tabs instead of jumping.
+  const reduced=useReducedMotion();
+  const [layouts,setLayouts]=useState<Partial<Record<Tab,{x:number;width:number}>>>({});
+  const [pillX]=useState(()=>new Animated.Value(0));
+  const [pillW]=useState(()=>new Animated.Value(0));
+  const placed=useRef(false);
+  const target=layouts[active];
+  useEffect(()=>{
+    if(!target)return;
+    if(!placed.current||reduced){pillX.setValue(target.x);pillW.setValue(target.width);placed.current=true;return;}
+    Animated.parallel([
+      Animated.spring(pillX,{toValue:target.x,useNativeDriver:false,speed:16,bounciness:7}),
+      Animated.spring(pillW,{toValue:target.width,useNativeDriver:false,speed:16,bounciness:7}),
+    ]).start();
+  },[active,target?.x,target?.width,reduced]);
   return <View pointerEvents="box-none" style={{position:'absolute',left:0,right:0,bottom:0,alignItems:'center',paddingHorizontal:10,paddingBottom:Math.max(8,inset.bottom-6)}}>
     <View style={{width:'100%',maxWidth:460,minHeight:81,flexDirection:'row',alignItems:'flex-end',paddingHorizontal:7,paddingVertical:6,gap:2}}>
       <View pointerEvents="none" style={[StyleSheet.absoluteFill,{top:22,borderRadius:17,borderWidth:1,borderColor:c.accent+'58',overflow:'hidden',backgroundColor:glass?'transparent':c.raised+'EB'}]}>
         {glass?<GlassView style={StyleSheet.absoluteFill} glassEffectStyle="regular" colorScheme={c===dark?'dark':'light'}/>:Platform.OS==='ios'?<BlurView style={StyleSheet.absoluteFill} intensity={32} tint={c===dark?'dark':'light'}/>:null}
       </View>
+      {!!target&&<Animated.View pointerEvents="none" style={{position:'absolute',bottom:6,height:45,left:pillX,width:pillW,borderRadius:12,backgroundColor:c.copper+'22'}}/>}
       {tabs.map(({key,label,icon:Icon},index)=><React.Fragment key={key}>
         {index===2&&<Pressable accessibilityRole="button" accessibilityLabel="Add transaction" disabled={disabled} onPress={add}
           style={({pressed})=>({width:62,height:62,alignSelf:'flex-start',borderWidth:4,borderColor:c.bg,borderRadius:32,opacity:disabled?.45:pressed?.78:1,shadowColor:c.copper,shadowOpacity:.45,shadowRadius:10,shadowOffset:{width:0,height:5}})}>
@@ -69,8 +98,9 @@ function BottomBar({active,go,add,disabled}:{active:Tab;go:(tab:Tab)=>void;add:(
           </LinearGradient>
         </Pressable>}
         <Pressable accessibilityRole="tab" accessibilityState={{selected:active===key}} onPress={()=>go(key)}
-          style={{flex:key==='transactions'?1.33:1,minHeight:45,borderRadius:12,alignItems:'center',justifyContent:'center',gap:3,backgroundColor:active===key?c.copper+'22':'transparent'}}>
-          <Icon size={18} color={active===key?c.accent:c.muted}/><T size={9} weight="medium" tone={active===key?'accent':'muted'}>{label}</T>
+          onLayout={event=>{const {x,width}=event.nativeEvent.layout;setLayouts(current=>({...current,[key]:{x,width}}));}}
+          style={{flex:key==='transactions'?1.33:1,minHeight:45,borderRadius:12,alignItems:'center',justifyContent:'center',gap:3,backgroundColor:active===key&&!target?c.copper+'22':'transparent'}}>
+          <TabIcon icon={Icon} active={active===key}/><T size={9} weight="medium" tone={active===key?'accent':'muted'}>{label}</T>
         </Pressable>
       </React.Fragment>)}
     </View>
