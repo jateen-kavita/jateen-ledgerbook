@@ -17,7 +17,7 @@ import {Settings} from './Settings';
 import {useLedgerSession} from './session';
 import {DeleteProvider,usePendingDeletes} from './pendingDeletes';
 import {errorText} from './client';
-import {Busy,Button,EdgeBack,IconButton,LedgerCovered,Notice,PageHeading,T,FadeIn,Theme,ToastProvider,ToastView,dark,light,s,useReducedMotion,useTheme,useToast,useWide} from './ui';
+import {Busy,Button,EdgeBack,IconButton,LedgerCovered,Notice,PageHeading,T,FadeIn,ScreenHostModal,Theme,ToastProvider,ToastView,dark,light,s,useReducedMotion,useTheme,useToast,useWide} from './ui';
 
 const tabs=[
   {key:'home',label:'Home',icon:House},
@@ -206,16 +206,18 @@ function App(){
             </FadeIn>
           </ScrollView>
           {!wide&&(!first||actual!=='accounts')&&<BottomBar active={actual} go={go} add={add} disabled={!ledger||!!session.loadError}/>}
-          {ledger&&overlay?.type==='entry'&&<EntryEditor ledger={ledger} client={session.client} entry={overlay.entry} initial={overlay.initial} source={overlay.source}
+          <ScreenHostModal>{ledger&&overlay?<>
+          {overlay.type==='entry'&&<EntryEditor ledger={ledger} client={session.client} entry={overlay.entry} initial={overlay.initial} source={overlay.source}
             onClose={()=>overlay.entry?openEntry(overlay.entry.id):setOverlay(null)}
             onSaved={(entry,updated)=>{void session.reload();toast(updated?'Transaction updated':'Transaction logged successfully');setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
             onStale={id=>{void session.reload();openEntry(id);}}/>}
-          {ledger&&overlay?.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} client={session.client} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}
+          {overlay.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} client={session.client} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}
             onEdit={entry=>setOverlay({type:'entry',entry})} onNotes={()=>setOverlay({type:'receipt',id:overlay.entry.id,start:'notes'})}/>}
-          {ledger&&overlay?.type==='receipt'&&<Receipt key={overlay.id+(overlay.start??'')} id={overlay.id} actions={overlay.actions} confirmDelete={overlay.confirmDelete} start={overlay.start} client={session.client} ledger={ledger}
+          {overlay.type==='receipt'&&<Receipt key={overlay.id+(overlay.start??'')} id={overlay.id} actions={overlay.actions} confirmDelete={overlay.confirmDelete} start={overlay.start} client={session.client} ledger={ledger}
             navigation={!wide?<BottomBar active={actual} go={next=>{setOverlay(null);go(next);}} add={add} disabled={!!session.loadError}/>:undefined}
             onClose={()=>setOverlay(null)} onEdit={entry=>setOverlay({type:'entry',entry})} onNoteSaved={()=>void session.reload()}
             onDelete={()=>setOverlay(null)}/>}
+          </>:null}</ScreenHostModal>
           <EdgeBack onBack={goBack} enabled={!wide&&!overlay&&!session.covered&&(tab!=='home'||history.current.length>0)}/>
         </View>
       </View>}

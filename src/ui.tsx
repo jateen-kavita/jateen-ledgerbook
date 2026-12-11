@@ -263,12 +263,32 @@ export function EdgeBack({onBack,enabled=true}:{onBack:()=>void;enabled?:boolean
 // Tracks open full screens so a screen that replaces another (Add → All logged, receipt → edit)
 // appears at once instead of fading in over the Home screen.
 let openScreens=0, lastScreenClosed=0;
+/**
+ * One native window that stays open while the app moves between its full screens (Add, All logged,
+ * receipt, edit). On iPhone each separate window has to close before the next opens, which let the
+ * Home screen flash in between; inside the host, screens just swap in place.
+ */
+const ScreenHost=createContext<((onClose:()=>void)=>void)|null>(null);
+export function ScreenHostModal({children}:{children:React.ReactNode}) {
+  const c=useTheme();
+  const close=useRef<()=>void>(()=>{});
+  const last=useRef<React.ReactNode>(null);
+  if(children)last.current=children;
+  const [register]=useState(()=>(onClose:()=>void)=>{close.current=onClose;});
+  return <Modal visible={!!children} animationType="fade" onRequestClose={()=>close.current()} onDismiss={()=>{last.current=null;}}>
+    <View style={{flex:1,backgroundColor:c.bg}}>
+      <ScreenHost.Provider value={register}>{children??last.current}</ScreenHost.Provider>
+    </View>
+  </Modal>;
+}
 export function FullScreen({children,onClose,header,footer,scrollEnabled=true,avoidKeyboard=false,enter='rise',toastBottom}:{children:React.ReactNode;onClose:()=>void;header?:React.ReactNode;footer?:React.ReactNode;scrollEnabled?:boolean;avoidKeyboard?:boolean;enter?:'rise'|'slideUp';toastBottom?:number}) {
   const c=useTheme();
   const covered=useContext(LedgerCovered);
   const inset=useSafeAreaInsets();
+  const host=useContext(ScreenHost);
   const [replacing]=useState(()=>openScreens>0||Date.now()-lastScreenClosed<250);
-  useEffect(()=>{openScreens++;return ()=>{openScreens--;lastScreenClosed=Date.now();};},[]);
+  useEffect(()=>{if(host)return;openScreens++;return ()=>{openScreens--;lastScreenClosed=Date.now();};},[]);
+  useEffect(()=>{host?.(onClose);},[host,onClose]);
   const [webViewport,setWebViewport]=useState<{height:number;top:number}|null>(null);
   useEffect(()=>{
     if(!avoidKeyboard||Platform.OS!=='web'||!window.visualViewport)return;
@@ -283,8 +303,7 @@ export function FullScreen({children,onClose,header,footer,scrollEnabled=true,av
     };
   },[avoidKeyboard]);
   const viewportStyle=avoidKeyboard&&webViewport?{height:webViewport.height,marginTop:webViewport.top,flex:0}:undefined;
-  return <Modal visible animationType={replacing?'none':'fade'} onRequestClose={onClose}>
-    <SafeAreaView edges={['top','left','right']} style={[{flex:1,backgroundColor:c.bg},viewportStyle]}>
+  const screen=<SafeAreaView edges={['top','left','right']} style={[{flex:1,backgroundColor:c.bg},viewportStyle]}>
       <FadeIn offset={enter==='slideUp'?160:28} duration={enter==='slideUp'?420:320} style={{flex:1}}><KeyboardAvoidingView enabled={avoidKeyboard&&Platform.OS==='ios'} behavior={Platform.OS==='ios'?'padding':undefined}
         style={{flex:1}} accessibilityElementsHidden={covered} importantForAccessibility={covered?'no-hide-descendants':'auto'}>
         {header&&<View style={{width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingVertical:8}}>{header}</View>}
@@ -296,8 +315,9 @@ export function FullScreen({children,onClose,header,footer,scrollEnabled=true,av
       {covered&&<View style={[StyleSheet.absoluteFill,{backgroundColor:c.bg,alignItems:'center',justifyContent:'center',gap:12}]}>
         <ShieldCheck size={34} color={c.accent}/><T weight="display" size={22}>Ledgerbook</T>
       </View>}
-    </SafeAreaView>
-  </Modal>;
+    </SafeAreaView>;
+  if(host)return screen;
+  return <Modal visible animationType={replacing?'none':'fade'} onRequestClose={onClose}>{screen}</Modal>;
 }
 export function Field({label,value,onChange,placeholder,secret=false,numeric=false,maxLength,style}:{label:string;value:string;onChange:(value:string)=>void;placeholder?:string;secret?:boolean;numeric?:boolean;maxLength?:number;style?:StyleProp<ViewStyle>}) {
   const c=useTheme();
