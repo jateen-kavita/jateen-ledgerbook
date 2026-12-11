@@ -80,10 +80,12 @@ function DayPill({label,amount,color}:{label:string;amount:string;color:string})
 function DayHeader({date,rows}:{date:string;rows:TransactionRow[]}) {
   const c=useTheme();
   const {spent,received,count}=dayTotals(rows);
-  return <View style={[s.wrap,{gap:6}]}>
-    <T size={12} weight="mono" style={{color:c.text}}>{dateLabel(date)}</T>
-    <DayPill label="Spent" amount={'−'+inr(spent)} color={c.coral}/>
-    {received>0&&<DayPill label="Credit" amount={'+'+inr(received)} color={c.teal}/>}
+  return <View style={{flexDirection:'row',alignItems:'flex-start',gap:6}}>
+    <View style={[s.wrap,{gap:6,flex:1}]}>
+      <T size={12} weight="mono" style={{color:c.text}}>{dateLabel(date)}</T>
+      <DayPill label="Spent" amount={'−'+inr(spent)} color={c.coral}/>
+      {received>0&&<DayPill label="Credit" amount={'+'+inr(received)} color={c.teal}/>}
+    </View>
     <View style={{paddingHorizontal:7,paddingVertical:3,borderRadius:20,backgroundColor:c.raised,borderWidth:1,borderColor:c.border}}>
       <T size={11} tone="muted" weight="mono">{count} {count===1?'entry':'entries'}</T>
     </View>
