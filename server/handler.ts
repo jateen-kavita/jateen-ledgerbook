@@ -1,7 +1,7 @@
 import {randomUUID,randomBytes} from 'node:crypto';
 import {accountBalance,cardActivity,colors,filterEntries,isCreditCardMethod,maxPaise,summarize,transactionRows,validDate,today,type EntryInput,type Filters} from '../shared/ledger';
 import type {Database,Query} from './db';
-import {draftEntry,type AiConfig} from './ai';
+import {askLedger,draftEntry,type AiConfig} from './ai';
 import {digest,session,throttle,verifyPassword,hashPassword,createPrivateUser} from './security';
 import {check,csv,entryInput,hasAccountOrdering,id,loadLedger,receipt,RequestError,text,writeAccount,writeEntry} from './records';
 
@@ -110,6 +110,10 @@ export function handler(db:Database,{demo=false,ai={}}:{demo?:boolean;ai?:AiConf
         // Up to 60 AI drafts per 15 minutes per account keeps the Gemini key from being overused.
         check(!await throttle(db,'ai:'+owner,60),'Too many AI requests. Try again in a few minutes.',429);
         return json(await draftEntry(ai,await loadLedger(db,owner),body));
+      }
+      if(resource==='ai' && action==='ask' && method==='POST') {
+        check(!await throttle(db,'ai:'+owner,60),'Too many AI requests. Try again in a few minutes.',429);
+        return json(await askLedger(ai,await loadLedger(db,owner),body));
       }
       if(method==='GET') {
         if(resource==='entries' && action){id(action);return json(await receipt(db,owner,action));}

@@ -11,6 +11,7 @@ import {ArrowLeft,BadgeCheck,CalendarDays,CreditCard,Download,Edit3,House,Landma
 import {dateLabel,entryKindLabel,inr,isCreditCardMethod,signedAmount,today,type Entry,type Filters,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {useDeleteWithUndo} from './pendingDeletes';
+import {playSound} from './sounds';
 import {Busy,Button,Card,FadeIn,FullScreen,IconButton,IconTile,Label,Notice,PressScale,Sheet,T,categoryIcon,editColor,font,paymentColor,s,useReducedMotion,useTheme,useToast} from './ui';
 
 const banner=require('../assets/receipt-banner.png');
@@ -104,7 +105,7 @@ export function QuickReceiptAction({entry,ledger,action,onDone}:{entry:Entry;led
     started.current=true;
     const timer=setTimeout(()=>{
       void shareReceiptImage(entry,ledger,action==='download',view)
-        .then(()=>{toast(action==='download'?'Receipt downloaded':'Receipt shared');done.current();})
+        .then(()=>{playSound('done');toast(action==='download'?'Receipt downloaded':'Receipt shared');done.current();})
         .catch(error=>{if(error instanceof Error&&error.name==='AbortError')done.current();else setError(errorText(error));});
     },Platform.OS==='web'?0:450);
     return ()=>clearTimeout(timer);
@@ -339,7 +340,7 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
     noteRequest.current=true;setSavingNote(true);setNoteError('');
     try{
       const saved=await client.call<Entry>('entry-notes/'+entry.id,'PATCH',{note:noteDraft,version:entry.version});
-      setEntry(saved);setNoteDraft(null);onNoteSaved();toast('Notes updated');if(start==='notes')onClose();
+      setEntry(saved);setNoteDraft(null);onNoteSaved();playSound('edit');toast('Notes updated');if(start==='notes')onClose();
     }catch(error){
       if(error instanceof ApiError&&error.status===409)setNoteStale(true);
       setNoteError(errorText(error));
@@ -349,7 +350,7 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
     if(!entry||deleting)return;
     setDeleting(true);setError('');
     try {
-      await client.call('entries/'+entry.id,'DELETE',{version:entry.version});toast('Transaction deleted');onDelete();
+      await client.call('entries/'+entry.id,'DELETE',{version:entry.version});playSound('delete');toast('Transaction deleted');onDelete();
     } catch(error){
       setError(errorText(error));setConfirm(false);
       if((error as {status?:number}).status===409){reload(generation+1);setError('This entry changed. Review the latest version before deleting.');}

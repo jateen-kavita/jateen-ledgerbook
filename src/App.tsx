@@ -19,6 +19,7 @@ import {AiScreen,type AiDraft} from './AiFill';
 import {useLedgerSession} from './session';
 import {DeleteProvider,usePendingDeletes} from './pendingDeletes';
 import {errorText} from './client';
+import {playSound,setSoundsEnabled,soundForKind} from './sounds';
 import {Busy,Button,EdgeBack,FullScreen,IconButton,PressScale,LedgerCovered,Notice,PageHeading,T,FadeIn,ScreenHostModal,Theme,ToastProvider,ToastView,dark,light,s,useReducedMotion,useTheme,useToast,useWide} from './ui';
 
 const tabs=[
@@ -206,6 +207,7 @@ function App(){
     try{
       const entry=await session.client.call<Entry>('entries','POST',{...result.input,requestId:Crypto.randomUUID()});
       void session.reload();
+      playSound(soundForKind(entry.kind));
       setOverlay({type:'saved',entry});
       toast(draft.heard?`Logged: “${draft.heard}”`:'Logged by AI',{duration:draft.heard?4500:3000});
     }catch(error){
@@ -218,6 +220,7 @@ function App(){
     else setOverlay({type:'receipt',id,start:'notes'});
   };
   const deletes=usePendingDeletes(session.client,session.reload);
+  useEffect(()=>{setSoundsEnabled(session.settings.sounds!==false);},[session.settings.sounds]);
   const ledger=React.useMemo(()=>session.ledger&&deletes.hidden.size
     ?{...session.ledger,entries:session.ledger.entries.filter(row=>!deletes.hidden.has(row.id))}:session.ledger,[session.ledger,deletes.hidden]);
   return <DeleteProvider value={deletes.remove}><Theme.Provider value={c}><LedgerCovered.Provider value={session.covered}><StatusBar style={c===dark?'light':'dark'}/>
@@ -267,13 +270,13 @@ function App(){
           <ScreenHostModal>{ledger&&overlay?<>
             {overlay.type==='ai'&&<FullScreen onClose={()=>setOverlay(null)} avoidKeyboard={Platform.OS!=='web'}
               header={<View style={s.row}><IconButton icon={ArrowLeft} label="Back to Home" onPress={()=>setOverlay(null)}/>
-                <T weight="display" size={22}>Log with AI</T>
+                <T weight="display" size={22}>Ledger AI</T>
                 <View style={{paddingHorizontal:7,paddingVertical:2,borderRadius:10,borderWidth:1,borderColor:c.netFlow}}><T size={10} weight="bold" tone="netFlow">BETA</T></View></View>}>
-              <AiScreen client={session.client} onDraft={logDraft}/>
+              <AiScreen client={session.client} onDraft={logDraft} onOpenEntry={id=>setOverlay({type:'receipt',id})}/>
             </FullScreen>}
           {overlay.type==='entry'&&<EntryEditor ledger={ledger} client={session.client} entry={overlay.entry} initial={overlay.initial} source={overlay.source} draft={overlay.draft}
             onClose={()=>overlay.entry?openEntry(overlay.entry.id):setOverlay(null)}
-            onSaved={(entry,updated)=>{void session.reload();toast(updated?'Transaction updated':'Transaction logged successfully');setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
+            onSaved={(entry,updated)=>{void session.reload();playSound(updated?'edit':soundForKind(entry.kind));toast(updated?'Transaction updated':'Transaction logged successfully');setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
             onStale={id=>{void session.reload();openEntry(id);}}/>}
           {overlay.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} client={session.client} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}
             onEdit={entry=>setOverlay({type:'entry',entry})} onNotes={()=>setOverlay({type:'receipt',id:overlay.entry.id,start:'notes'})}/>}

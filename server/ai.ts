@@ -1,5 +1,6 @@
 import {isCreditCardMethod,maxPaise,today,validDate,type Kind,type Ledger} from '../shared/ledger';
 import {check} from './records';
+import {answerQuestion,askMetrics,unsupportedAnswer,type AskAnswer} from '../shared/ask';
 
 /**
  * Turns a short note ("450 swiggy upi") or a photo of a bill / UPI screenshot into a draft entry
@@ -89,15 +90,15 @@ export function toDraft(raw:Record<string,unknown>,ledger:Ledger,now=today()):Dr
     accountId,destinationId,note:clean(raw.note,200)};
 }
 
-export async function draftEntry(config:AiConfig,ledger:Ledger,body:Record<string,unknown>):Promise<Draft> {
-  check(config.key,'AI isn’t set up yet. Add GEMINI_API_KEY in Netlify and redeploy.',503);
+/** The typed text plus an optional voice note or photo, checked and ready to send to Gemini. */
+function inputs(body:Record<string,unknown>,intro:string,{allowImage}:{allowImage:boolean}) {
   const note=typeof body.text==='string'?body.text.trim().slice(0,500):'';
-  const image=body.image as {data?:unknown;mimeType?:unknown}|undefined;
+  const image=allowImage?body.image as {data?:unknown;mimeType?:unknown}|undefined:undefined;
   const audio=body.audio as {data?:unknown;mimeType?:unknown}|undefined;
   const hasImage=!!image&&typeof image==='object';
   const hasAudio=!!audio&&typeof audio==='object';
-  check(note||hasImage||hasAudio,'Type a few words, speak, or choose a photo.');
-  const parts:Record<string,unknown>[]=[{text:prompt(ledger)+(note?`\n\nUser note: ${note}`:hasAudio?'\n\nNo typed note; listen to the recording.':'\n\nNo note; use the image.')}];
+  check(note||hasImage||hasAudio,allowImage?'Type a few words, speak, or choose a photo.':'Type or speak your question.');
+  const parts:Record<string,unknown>[]=[{text:intro+(note?`\n\nUser note: ${note}`:hasAudio?'\n\nNo typed note; listen to the recording.':'\n\nNo note; use the image.')}];
   if(hasAudio){
     check(typeof audio.data==='string'&&/^[A-Za-z0-9+/=]+$/.test(audio.data.slice(0,200))&&audio.data.length<=maxImageChars,'That recording is too long. Keep it under 30 seconds.',413);
     const type=typeof audio.mimeType==='string'?audio.mimeType.split(';')[0].trim().toLowerCase():'';
@@ -109,6 +110,16 @@ export async function draftEntry(config:AiConfig,ledger:Ledger,body:Record<strin
     check(typeof image.mimeType==='string'&&imageTypes.includes(image.mimeType),'Use a JPEG, PNG or HEIC photo.');
     parts.push({inline_data:{mime_type:image.mimeType,data:image.data}});
   }
+  return {parts,hasAudio};
+}
+
+/**
+ * Asks Gemini for a JSON answer matching `responseSchema`. Main model first; if it's busy or slow,
+ * switch straight to the lighter model, then try the main one once more if there's still time.
+ * All attempts stay within the time budget. Errors carry Google's own reason.
+ */
+async function generate(config:AiConfig,parts:Record<string,unknown>[],responseSchema:object):Promise<Record<string,unknown>> {
+  check(config.key,'AI isn’t set up yet. Add GEMINI_API_KEY in Netlify and redeploy.',503);
   const primary=config.model?.trim()||defaultModel;
   const fallback=config.fallbackModel?.trim()||defaultFallback;
   const deadline=Date.now()+(config.budgetMs??9000);
@@ -118,23 +129,24 @@ export async function draftEntry(config:AiConfig,ledger:Ledger,body:Record<strin
     return (config.fetch??fetch)(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(name)}:generateContent`,{
       method:'POST',
       headers:{'Content-Type':'application/json','x-goog-api-key':config.key!},
-      body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{temperature:0.1,responseMimeType:'application/json',responseSchema:schema}}),
+      body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{temperature:0.1,responseMimeType:'application/json',responseSchema}}),
       signal:AbortSignal.timeout(Math.max(1000,remaining)),
+    }).catch(error=>{
+      if((error as Error)?.name==='TimeoutError'||(error as Error)?.name==='AbortError')
+        return new Response(JSON.stringify({error:{message:'Gemini took too long to answer.'}}),{status:504});
+      throw error;
     });
   };
-  const busy=(status:number)=>status===500||status===503||status===429;
-  const timedOut=()=>new Response(JSON.stringify({error:{message:'Gemini took too long to answer.'}}),{status:504});
-  // Main model first; if it's busy or slow, switch straight to the lighter model, then try the main one
-  // once more if there's still time. All attempts stay within the time budget.
+  const busy=(status:number)=>status===500||status===503||status===429||status===504;
   let response:Response;
   try {
-    response=await call(model).catch(error=>{if((error as Error)?.name==='TimeoutError'||(error as Error)?.name==='AbortError')return timedOut();throw error;});
+    response=await call(model);
     for(const next of [fallback,primary]) {
-      if(!(busy(response.status)||response.status===504)||next===model&&next===fallback)break;
+      if(!busy(response.status)||next===model)break;
       if(deadline-Date.now()<1500)break;
       console.error(`[ai] ${model} answered ${response.status}; trying ${next}`);
       model=next;
-      response=await call(model).catch(error=>{if((error as Error)?.name==='TimeoutError'||(error as Error)?.name==='AbortError')return timedOut();throw error;});
+      response=await call(model);
     }
   } catch(error) {
     console.error('[ai] Could not reach Gemini:',(error as Error)?.message);
@@ -157,7 +169,70 @@ export async function draftEntry(config:AiConfig,ledger:Ledger,body:Record<strin
   const text=result.candidates?.[0]?.content?.parts?.map(part=>part.text??'').join('')??'';
   let parsed:Record<string,unknown>;
   try{parsed=JSON.parse(text);}catch{parsed={};}
-  check(parsed&&typeof parsed==='object'&&Object.keys(parsed).length,'Gemini couldn’t read that. Try a clearer photo or add a few words.',422);
+  return parsed&&typeof parsed==='object'?parsed:{};
+}
+
+export async function draftEntry(config:AiConfig,ledger:Ledger,body:Record<string,unknown>):Promise<Draft> {
+  check(config.key,'AI isn’t set up yet. Add GEMINI_API_KEY in Netlify and redeploy.',503);
+  const {parts,hasAudio}=inputs(body,prompt(ledger),{allowImage:true});
+  const parsed=await generate(config,parts,schema);
+  check(Object.keys(parsed).length,'Gemini couldn’t read that. Try a clearer photo or add a few words.',422);
   const draft=toDraft(parsed,ledger);
   return hasAudio&&typeof parsed.heard==='string'&&parsed.heard.trim()?{...draft,heard:parsed.heard.trim().slice(0,300)}:draft;
+}
+
+// ---------- Ask your ledger ----------
+const askSchema={
+  type:'OBJECT',
+  properties:{
+    metric:{type:'STRING',enum:[...askMetrics]},
+    start:{type:'STRING',nullable:true,description:'YYYY-MM-DD'},
+    end:{type:'STRING',nullable:true,description:'YYYY-MM-DD'},
+    category:{type:'STRING',nullable:true},
+    merchant:{type:'STRING',nullable:true},
+    payment_method:{type:'STRING',nullable:true},
+    bank:{type:'STRING',nullable:true},
+    reason:{type:'STRING',nullable:true,description:'For unsupported: one short, polite sentence saying what you cannot answer.'},
+    heard:{type:'STRING',description:'For a voice recording: the question as spoken. Empty otherwise.'},
+  },
+  required:['metric'],
+};
+export function askPrompt(ledger:Ledger,now=today()) {
+  const names=<T extends {name:string;archived:boolean}>(rows:T[])=>JSON.stringify(rows.filter(x=>!x.archived).map(x=>x.name));
+  const day=new Intl.DateTimeFormat('en-GB',{weekday:'long',timeZone:'UTC'}).format(new Date(now+'T00:00:00Z'));
+  return `You turn a question about an Indian personal expense ledger into a structured query. You never answer it yourself; the app calculates the numbers.
+Today is ${day}, ${now} (Asia/Kolkata). Weeks start on Monday.
+
+Choose metric:
+- "spent": how much was spent (optionally on a category, at a merchant, with a payment method or from a bank).
+- "received": income / money received.
+- "net": money in minus money out, savings, "did I save".
+- "count": how many expenses / transactions.
+- "biggest": the largest expense.
+- "top_categories": where most money went by category.
+- "top_merchants": where most money went by shop / app / person.
+- "balance": current bank balance.
+- "card_used": how much is used / outstanding on a credit card, or available limit.
+- "unsupported": anything else (advice, predictions, other people's money, general knowledge, or not about this ledger). Then give "reason" as one short polite sentence, e.g. "I can’t predict future prices, but I can tell you what you spent."
+
+Dates: set start and end (YYYY-MM-DD) for the period asked. "this month" = 1st of this month to today; "last month" = the whole previous month; "this week" = Monday of this week to today; "last week" = the previous Monday to Sunday; "today"/"yesterday" = that single day; a month name alone = that month in the most recent year it has happened (not in the future); "this year" = 1 January to today. If no period is mentioned, leave start and end null.
+Names: use exactly one of these when the question refers to it, otherwise null.
+- category: ${names(ledger.categories)}
+- payment_method: ${names(ledger.methods)} ("cc" means credit card)
+- bank: ${names(ledger.accounts)}
+- merchant: a shop, app or person named in the question that is not a category (e.g. "Swiggy", "Amazon", "Rahul"), as written.
+A voice recording may be in English, Hindi or Hinglish; also put the question as spoken in "heard".`;
+}
+export async function askLedger(config:AiConfig,ledger:Ledger,body:Record<string,unknown>):Promise<AskAnswer&{question?:string}> {
+  check(config.key,'AI isn’t set up yet. Add GEMINI_API_KEY in Netlify and redeploy.',503);
+  const {parts,hasAudio}=inputs(body,askPrompt(ledger),{allowImage:false});
+  const parsed=await generate(config,parts,askSchema);
+  const metric=askMetrics.find(m=>m===parsed.metric);
+  const str=(value:unknown)=>typeof value==='string'&&value.trim()?value.trim().slice(0,80):null;
+  const typed=typeof body.text==='string'?body.text.trim().slice(0,300):'';
+  const question=typed||(hasAudio?str(parsed.heard)??undefined:undefined);
+  if(!metric)return {...unsupportedAnswer(null),question};
+  const answer=answerQuestion({metric,start:str(parsed.start),end:str(parsed.end),category:str(parsed.category),merchant:str(parsed.merchant),
+    payment_method:str(parsed.payment_method),bank:str(parsed.bank),reason:typeof parsed.reason==='string'?parsed.reason.slice(0,200):null},ledger);
+  return {...answer,question};
 }

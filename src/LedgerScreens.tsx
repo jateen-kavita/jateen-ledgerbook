@@ -7,6 +7,7 @@ import {CashFlow,EntryRow} from './Dashboard';
 import {useSwipeRows} from './SwipeActions';
 import {exportStatement} from './Receipt';
 import {monthName,monthRange,recentMonths} from '../shared/statement';
+import {playSound} from './sounds';
 import {Button,Card,Chip,DateField,Empty,FadeIn,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,stagger,font,paymentColor,s,useMedium,useTheme,useToast} from './ui';
 
 export function Transactions({ledger,client,openEntry,onActions,add,onExport,onSwipeAction}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;onActions:(id:string)=>void;add:()=>void;onExport:(filters:Filters)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void}) {
@@ -114,7 +115,7 @@ function StatementSheet({ledger,close}:{ledger:Ledger;close:()=>void}) {
   async function create() {
     if(busy)return;
     setBusy(true);setError('');
-    try{await exportStatement(ledger,month);toast(`Statement for ${monthName(month)} ready`);close();}
+    try{await exportStatement(ledger,month);playSound('done');toast(`Statement for ${monthName(month)} ready`);close();}
     catch(error){if(!(error instanceof Error&&error.name==='AbortError'))setError(errorText(error));}
     finally{setBusy(false);}
   }
@@ -256,7 +257,7 @@ function CardTrackingEditor({method,activity,client,close,refresh}:{method:Metho
     try{
       await client.call('preferences/card','POST',{id:method.id,limit:total,consumed:used,billingDay:day?Number(day):null,
         version:method.card?.version??0,activitySnapshot:activity});
-      await refresh();close();
+      await refresh();playSound('edit');close();
     }catch(error){
       setError(errorText(error));
       if(error instanceof ApiError&&error.status===409)await refresh();
@@ -287,7 +288,7 @@ function AccountEditor({account,client,close,refresh}:{account?:Account;client:L
     guard.current=true;setBusy(true);setError('');
     try {
       await client.call(account?'accounts/'+account.id:'accounts',account?'PATCH':'POST',{name,suffix,opening:paise,opened,archived,version:account?.version});
-      await refresh();close();
+      await refresh();playSound('edit');close();
     } catch(error) {setError(errorText(error));}
     finally {guard.current=false;setBusy(false);}
   }

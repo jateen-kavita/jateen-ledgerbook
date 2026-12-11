@@ -5,6 +5,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {LinearGradient} from 'expo-linear-gradient';
 import {AlertCircle,ArrowDownLeft,ArrowUpRight,ArrowLeftRight,CalendarDays,CheckCircle2,Trash2,ChevronRight,CircleDollarSign,CreditCard,Fuel,HeartPulse,Plane,ShieldCheck,ShoppingBag,ShoppingBasket,Utensils,X,Zap} from 'lucide-react-native';
+import {playSound} from './sounds';
 import {dateLabel,greeting,isDebitCardName,today,validDate,type Entry,type Method} from '../shared/ledger';
 
 export const dark={bg:'#111315',side:'#151719',surface:'#191C20',raised:'#21252B',border:'#2B3037',edge:'#373B43',
@@ -65,6 +66,7 @@ export function ToastProvider({children}:{children:React.ReactNode}) {
   const timer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const [value]=useState(()=>({
     show:(text:string,options:ToastOptions={})=>{
+      if(options.tone==='error')playSound('error');
       if(timer.current)clearTimeout(timer.current);
       const id=Date.now()+Math.random();
       setToast({id,text,...options});

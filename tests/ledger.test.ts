@@ -395,3 +395,87 @@ test('AI gives up within its time budget when Gemini is slow',async()=>{
   assert.equal(error.status,503);
   assert.match(error.message,/took too long/);
 });
+test('Ask your ledger answers with exact numbers and explains what it can’t answer',async()=>{
+  const {answerQuestion,periodLabel}=await import('../shared/ask');
+  const base={destinationId:null,refundId:null,reference:'R',version:1,created:'2026-12-01T00:00:00Z',note:''};
+  const ledger:Ledger={defaultId:'hdfc',
+    accounts:[{id:'hdfc',name:'HDFC Savings',suffix:'',opening:10000000,opened:'2026-01-01',archived:false,version:1}],
+    categories:[{id:'food',name:'Food',kind:'debit',color:'#fff',archived:false},{id:'fuel',name:'Petrol',kind:'debit',color:'#fff',archived:false},{id:'sal',name:'Salary',kind:'credit',color:'#fff',archived:false}],
+    methods:[{id:'upi',name:'UPI',kind:'bank',archived:false},{id:'cc',name:'HDFC CC',kind:'card',archived:false,card:{limit:10000000,consumed:0,billingDay:18,version:1,activityAtSave:0}}],
+    entries:[
+      {...base,id:'1',date:'2026-12-03',kind:'debit',amount:45000,merchant:'Swiggy',categoryId:'food',methodId:'cc',accountId:null},
+      {...base,id:'2',date:'2026-12-05',kind:'debit',amount:85000,merchant:'Swiggy',categoryId:'food',methodId:'upi',accountId:'hdfc'},
+      {...base,id:'3',date:'2026-12-08',kind:'debit',amount:160000,merchant:'HP Petrol',categoryId:'fuel',methodId:'upi',accountId:'hdfc'},
+      {...base,id:'4',date:'2026-12-01',kind:'credit',amount:4500000,merchant:'Salary',categoryId:'sal',methodId:null,accountId:'hdfc'},
+      {...base,id:'5',date:'2026-11-20',kind:'debit',amount:99900,merchant:'Amazon',categoryId:null,methodId:'cc',accountId:null},
+    ]};
+  const q=(over:object)=>({metric:'spent',start:null,end:null,category:null,merchant:null,payment_method:null,bank:null,...over}) as any;
+  const now='2026-12-11';
+  assert.equal(periodLabel('2026-12-01','2026-12-31',now),'in December 2026');
+  assert.equal(periodLabel('2026-12-01','2026-12-11',now),'this month (1 Dec – 11 Dec)');
+
+  const dec=answerQuestion(q({start:'2026-12-01',end:'2026-12-31'}),ledger,now);
+  assert.equal(dec.answer,'You spent ₹2,900.00 this month (1 Dec – 11 Dec).'); // a future end date is capped at today
+  const swiggy=answerQuestion(q({merchant:'swiggy'}),ledger,now);
+  assert.match(swiggy.answer,/You spent ₹1,300\.00 on swiggy this month/);
+  assert.equal(swiggy.items.length,2);
+  // "Swiggy" asked as a category is searched as a merchant instead.
+  assert.match(answerQuestion(q({category:'Swiggy'}),ledger,now).answer,/₹1,300\.00 on Swiggy/);
+  assert.match(answerQuestion(q({category:'food'}),ledger,now).answer,/₹1,300\.00 on Food/);
+  const biggest=answerQuestion(q({metric:'biggest',start:'2026-12-01',end:'2026-12-11'}),ledger,now);
+  assert.match(biggest.answer,/biggest expense .* was ₹1,600\.00 at HP Petrol on 8 Dec 2026/);
+  const card=answerQuestion(q({metric:'card_used',payment_method:'hdfc card'}),ledger,now);
+  assert.equal(card.answer,'HDFC CC: ₹1,449.00 used of ₹1,00,000.');
+  assert.equal(answerQuestion(q({metric:'received'}),ledger,now).answer,'You received ₹45,000.00 this month (1 Dec – 11 Dec).');
+  assert.match(answerQuestion(q({metric:'balance',bank:'hdfc'}),ledger,now).answer,/HDFC Savings balance is ₹1,42,550\.00/);
+  // Clear, polite replies when it can't answer.
+  const none=answerQuestion(q({merchant:'Zomato'}),ledger,now);
+  assert.equal(none.answer,'No spending on Zomato this month (1 Dec – 11 Dec).');
+  const noCard=answerQuestion(q({metric:'card_used',payment_method:'SBI'}),ledger,now);
+  assert.equal(noCard.understood,false); assert.match(noCard.answer,/couldn’t find a credit card called “SBI”/); assert.match(noCard.detail!,/HDFC CC/);
+  const off=answerQuestion(q({metric:'unsupported',reason:'I can’t predict the stock market.'}),ledger,now);
+  assert.equal(off.understood,false); assert.equal(off.answer,'I can’t predict the stock market.'); assert.match(off.detail!,/Try “How much did I spend/);
+});
+test('Ask endpoint: Gemini reads the question, the server calculates the answer',async()=>{
+  const db=await localDatabase();
+  let reply:Record<string,unknown>={};
+  let prompt='';
+  const fake=(async(_url:string,init:RequestInit)=>{prompt=JSON.parse(init.body as string).contents[0].parts[0].text;
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(reply)}]}}]}),{status:200});}) as unknown as typeof fetch;
+  const send=handler(db,{ai:{key:'k',fetch:fake}});
+  const credentials={username:'ask-tester@example.test',password:'local-test-only-password'};
+  await db.transaction(tx=>createPrivateUser(tx,credentials.username,credentials.password));
+  const login=await (await send(new Request('http://localhost/v1/auth/sign-in',{method:'POST',body:JSON.stringify(credentials)}))).json();
+  const call=async(path:string,method='GET',data?:object)=>{
+    const response=await send(new Request('http://localhost/v1/'+path,{method,body:data?JSON.stringify(data):undefined,headers:{Authorization:'Bearer '+login.access}}));
+    return {status:response.status,body:await response.json()};
+  };
+  const date=today();
+  const bank=(await call('accounts','POST',{name:'HDFC Savings',opening:1000000,opened:date})).body;
+  const ledger:Ledger=(await call('ledger')).body;
+  const food=ledger.categories.find(x=>x.name==='Food')!, upi=ledger.methods.find(x=>x.name==='UPI')!;
+  for(const [amount,merchant] of [[45000,'Swiggy'],[85000,'Swiggy'],[120000,'DMart']] as const)
+    await call('entries','POST',{requestId:randomUUID(),kind:'debit',amount,date,accountId:bank.id,destinationId:null,categoryId:food.id,methodId:upi.id,merchant,note:'',refundId:null});
+
+  reply={metric:'spent',start:null,end:null,category:null,merchant:'Swiggy',payment_method:null,bank:null};
+  const swiggy=await call('ai/ask','POST',{text:'how much went on swiggy this month?'});
+  assert.equal(swiggy.status,200);
+  assert.match(swiggy.body.answer,/You spent ₹1,300\.00 on Swiggy this month/);
+  assert.equal(swiggy.body.items.length,2);
+  assert.equal(swiggy.body.question,'how much went on swiggy this month?');
+  assert.match(prompt,/never answer it yourself/);
+  assert.match(prompt,/"Food"/);
+
+  reply={metric:'unsupported',reason:'I can’t give investment advice, but I can show you what you spent.'};
+  const off=await call('ai/ask','POST',{text:'which stock should I buy?'});
+  assert.equal(off.body.understood,false);
+  assert.equal(off.body.answer,'I can’t give investment advice, but I can show you what you spent.');
+  assert.match(off.body.detail,/Try “How much did I spend/);
+
+  reply={metric:'banana'};
+  assert.equal((await call('ai/ask','POST',{text:'??'})).body.understood,false);
+  assert.equal((await call('ai/ask','POST',{})).status,400);
+  // Asking never writes anything.
+  assert.equal((await call('ledger')).body.entries.length,3);
+  await db.close();
+});

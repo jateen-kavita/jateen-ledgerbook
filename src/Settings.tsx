@@ -5,6 +5,7 @@ import {isDebitCardName,parsePaise,today,validDate,type Account,type Category,ty
 import {PinPad} from './Auth';
 import {ApiError,errorText} from './client';
 import {biometricAvailable,faceIdRequiresNativeBuild,type LedgerSession} from './session';
+import {playSound} from './sounds';
 import {Button,Card,Chip,DateField,Field,FullScreen,IconButton,Label,Notice,Segments,Sheet,T,s,useTheme} from './ui';
 
 type Dialog='relock'|'default'|'categories'|'methods'|'accounts'|'password'|'codes'|'export'|'signout'|'pin'|null;
@@ -178,6 +179,10 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
     {section('Privacy',<>
       <Setting title="Hide bank balances" detail="Open Accounts with bank balances hidden" toggle={session.settings.mask} disabled={busy} onPress={()=>void run(()=>session.updateSettings({mask:!session.settings.mask}))}/>
       <Setting title="App switcher privacy" detail={native?'Cover ledger details when the app backgrounds':'Available in the installed app'} toggle={session.settings.privacy} disabled={!native||busy} onPress={()=>void run(()=>session.updateSettings({privacy:!session.settings.privacy}))}/>
+    </>)}
+    {section('Sounds',<>
+      <Setting title="Sounds" detail="A short sound when you log, edit, delete or share. Follows your iPhone’s silent switch." toggle={session.settings.sounds!==false} disabled={busy}
+        onPress={()=>void run(async()=>{const next=session.settings.sounds===false;await session.updateSettings({sounds:next});if(next)playSound('done');})}/>
     </>)}
     {section('Preferences',<>
       <Setting title="Default bank" detail={selected?.name??'Choose a bank for Quick Entry'} onPress={()=>open('default')}/>

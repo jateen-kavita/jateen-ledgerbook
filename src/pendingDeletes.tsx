@@ -2,6 +2,7 @@ import React,{createContext,useContext,useEffect,useRef,useState} from 'react';
 import {AppState} from 'react-native';
 import type {Entry} from '../shared/ledger';
 import {errorText,type LedgerClient} from './client';
+import {playSound} from './sounds';
 import {useToast} from './ui';
 
 /**
@@ -42,10 +43,12 @@ export function usePendingDeletes(client:LedgerClient,reload:()=>Promise<void>) 
     clearTimeout(item.timer);
     pending.current.delete(id);
     unhide(id);
+    playSound('undo');
     latest.current.toast('Transaction restored');
   }
   function remove(entry:Entry) {
     if(pending.current.has(entry.id))return;
+    playSound('delete');
     const timer=setTimeout(()=>void commit(entry.id),undoWindow);
     pending.current.set(entry.id,{entry,timer});
     setHidden(current=>new Set(current).add(entry.id));

@@ -5,10 +5,12 @@ import {IOSOutputFormat,AudioQuality,requestRecordingPermissionsAsync,setAudioMo
 import * as ImagePicker from 'expo-image-picker';
 import {ImageManipulator,SaveFormat} from 'expo-image-manipulator';
 import {LinearGradient} from 'expo-linear-gradient';
-import {Camera,CheckCircle2,ImageIcon,Mic,PenLine,ShieldCheck,Sparkles,Square} from 'lucide-react-native';
+import {CalendarDays,Camera,CheckCircle2,ImageIcon,Info,MessageCircleQuestion,Mic,PenLine,Search,ShieldCheck,Sparkles,Square} from 'lucide-react-native';
 import type {EntryDraft} from '../shared/ledger';
+import type {AskAnswer} from '../shared/ask';
 import {errorText,type LedgerClient} from './client';
-import {Button,Card,FadeIn,Label,Notice,PressScale,T,dark,font,s,stagger,useReducedMotion,useTheme} from './ui';
+import {playSound} from './sounds';
+import {Button,Card,FadeIn,Label,Notice,PressScale,Segments,T,dark,font,s,stagger,useReducedMotion,useTheme} from './ui';
 
 export type AiDraft=EntryDraft;
 
@@ -60,7 +62,7 @@ function useVoiceNote({onRecorded,onError}:{onRecorded:(audio:{data:string;mimeT
     setRecording(false);setSending(true);
     try{
       await recorder.stop();
-      await setAudioModeAsync({allowsRecording:false,playsInSilentMode:true}).catch(()=>{});
+      await setAudioModeAsync({allowsRecording:false,playsInSilentMode:false}).catch(()=>{});
       if(!recorder.uri)throw new Error('Nothing was recorded. Try again.');
       await onRecorded({data:await readBase64(recorder.uri),mimeType:voiceType});
     }catch(error){onError(errorText(error));}
@@ -97,18 +99,56 @@ const steps=[
 ];
 
 /** The "Log with AI" tab: a note or a photo of a bill / UPI screenshot becomes a pre-filled entry to review. */
-export function AiScreen({client,onDraft}:{client:LedgerClient;onDraft:(draft:AiDraft)=>Promise<void>}) {
+type Answer=AskAnswer&{question?:string};
+/** The answer to an "Ask" question: what was asked, the exact answer, the period and the matching entries. */
+function AnswerCard({answer,onOpenEntry}:{answer:Answer;onOpenEntry:(id:string)=>void}) {
+  const c=useTheme();
+  const color=answer.understood?c.netFlow:c.muted;
+  return <FadeIn offset={10}><Card style={{padding:14,gap:10,borderColor:color+'66'}}>
+    {!!answer.question&&<View style={[s.row,{gap:6,alignItems:'flex-start'}]}><MessageCircleQuestion size={14} color={c.dim} style={{marginTop:2}}/>
+      <T size={12} tone="muted" style={{flex:1,fontStyle:'italic'}}>“{answer.question}”</T></View>}
+    <View style={[s.row,{gap:10,alignItems:'flex-start'}]}>
+      <View style={{width:32,height:32,borderRadius:10,alignItems:'center',justifyContent:'center',backgroundColor:color+'22',borderWidth:1,borderColor:color+'55'}}>
+        {answer.understood?<Sparkles size={16} color={color}/>:<Info size={16} color={color}/>}
+      </View>
+      <View style={{flex:1,gap:4}}>
+        <T size={16} weight="bold">{answer.answer}</T>
+        {!!answer.detail&&<T size={12} tone="muted">{answer.detail}</T>}
+      </View>
+    </View>
+    {!!answer.period&&<View style={[s.row,{gap:5,alignSelf:'flex-start',paddingHorizontal:8,paddingVertical:3,borderRadius:12,backgroundColor:c.raised,borderWidth:1,borderColor:c.border}]}>
+      <CalendarDays size={12} color={c.muted}/><T size={11} tone="muted">{answer.period}</T></View>}
+    {answer.items.length>0&&<View style={{borderTopWidth:1,borderTopColor:c.border,paddingTop:4}}>
+      {answer.items.map(item=><PressScale key={item.id+item.amount} accessibilityRole="button" onPress={()=>onOpenEntry(item.id)} scale={.98}
+        style={({pressed}:{pressed:boolean})=>[s.between,{paddingVertical:8,paddingHorizontal:4,borderRadius:8,backgroundColor:pressed?c.raised:'transparent'}]}>
+        <View style={{flex:1,gap:1}}><T size={13} weight="medium" lines={1}>{item.title}</T><T size={11} tone="muted" weight="mono">{item.date}</T></View>
+        <T size={13} weight="bold" tone={item.tone==='in'?'teal':item.tone==='out'?'coral':'muted'}>{item.amount}</T>
+      </PressScale>)}
+    </View>}
+  </Card></FadeIn>;
+}
+
+export function AiScreen({client,onDraft,onOpenEntry}:{client:LedgerClient;onDraft:(draft:AiDraft)=>Promise<void>;onOpenEntry:(id:string)=>void}) {
   const c=useTheme();
   const [text,setText]=useState('');
   const [busy,setBusy]=useState<'text'|'photo'|'voice'|null>(null);
   const [error,setError]=useState('');
-  const voice=useVoiceNote({onError:setError,onRecorded:audio=>send({audio},'voice')});
+  const [mode,setMode]=useState<'log'|'ask'>('log');
+  const [answer,setAnswer]=useState<Answer|null>(null);
+  const modeRef=useRef(mode);modeRef.current=mode;
+  const voice=useVoiceNote({onError:setError,onRecorded:audio=>modeRef.current==='ask'?ask({audio}):send({audio},'voice')});
+  async function ask(payload:{text?:string;audio?:{data:string;mimeType:string}}) {
+    setBusy(payload.audio?'voice':'text');setError('');
+    try{setAnswer(await client.call<Answer>('ai/ask','POST',payload));setText('');playSound('done');}
+    catch(error){setError(errorText(error));playSound('error');}
+    finally{setBusy(null);}
+  }
   async function send(payload:{text?:string;image?:{data:string;mimeType:string};audio?:{data:string;mimeType:string}},kind:'text'|'photo'|'voice') {
     setBusy(kind);setError('');
     try{
       const draft=await client.call<AiDraft>('ai/draft','POST',payload);
       await onDraft(draft);setText('');
-    }catch(error){setError(errorText(error));}
+    }catch(error){setError(errorText(error));playSound('error');}
     finally{setBusy(null);}
   }
   async function pick(camera:boolean) {
@@ -148,31 +188,40 @@ export function AiScreen({client,onDraft}:{client:LedgerClient;onDraft:(draft:Ai
         <View style={{paddingHorizontal:8,paddingVertical:3,borderRadius:10,backgroundColor:c.netFlow}}><T size={10} weight="bold" tone="ink">POWERED BY GEMINI</T></View>
         <View style={{paddingHorizontal:7,paddingVertical:2,borderRadius:10,borderWidth:1,borderColor:c.netFlow}}><T size={10} weight="bold" tone="netFlow">BETA</T></View>
       </View>
-      <T size={24} weight="display" style={{letterSpacing:-.5}}>Log expenses in seconds</T>
-      <T size={13} tone="muted">Speak or type a payment in your own words, or scan a bill. AI logs it straight to your ledger and shows you the confirmation.</T>
+      <T size={24} weight="display" style={{letterSpacing:-.5}}>{mode==='log'?'Log expenses in seconds':'Ask about your money'}</T>
+      <T size={13} tone="muted">{mode==='log'
+        ?'Speak or type a payment in your own words, or scan a bill. AI logs it straight to your ledger and shows you the confirmation.'
+        :'Ask about your spending, income, balances or cards. Numbers are calculated from your own ledger, so they’re always exact.'}</T>
     </LinearGradient></FadeIn>
 
     <FadeIn delay={stagger(1,70)}><Card style={{padding:14,gap:12}}>
-      <Label>Type or speak it</Label>
+      <View style={{flexDirection:'row'}}>
+        <Segments rounded value={mode} onChange={next=>{if(busy||voice.recording)return;setMode(next);setError('');}}
+          items={[{key:'log',label:'Log an expense',color:c.netFlow},{key:'ask',label:'Ask a question',color:c.netFlow}]}/>
+      </View>
       <View>
-        <TextInput accessibilityLabel="Describe the transaction" value={voice.recording||voice.sending?'':text} onChangeText={setText} editable={!busy&&!voice.recording} multiline maxLength={500}
-          placeholder={voice.recording?'':'Describe the payment, or tap the mic to speak'} placeholderTextColor={c.dim} textAlignVertical="top"
+        <TextInput accessibilityLabel={mode==='log'?'Describe the transaction':'Ask a question'} value={voice.recording||voice.sending?'':text} onChangeText={setText} editable={!busy&&!voice.recording} multiline maxLength={500}
+          placeholder={voice.recording||voice.sending?'':mode==='log'?'Describe the payment, or tap the mic to speak':'e.g. How much did I spend in December?'} placeholderTextColor={c.dim} textAlignVertical="top"
           style={{minHeight:92,padding:12,paddingRight:52,borderRadius:12,borderWidth:1,borderColor:voice.recording?c.coral+'99':text?c.netFlow+'88':c.border,
             backgroundColor:c.raised,color:c.text,fontFamily:font.regular,fontSize:15}}/>
         {(voice.recording||voice.sending)&&<View pointerEvents="none" style={{position:'absolute',left:14,top:12,right:56,gap:3}}>
-          <T size={14} weight="bold" style={{color:voice.recording?c.coral:c.text}}>{voice.recording?`Listening… 0:${String(voice.seconds).padStart(2,'0')}`:'Logging what you said…'}</T>
+          <T size={14} weight="bold" style={{color:voice.recording?c.coral:c.text}}>{voice.recording?`Listening… 0:${String(voice.seconds).padStart(2,'0')}`:mode==='log'?'Logging what you said…':'Working out the answer…'}</T>
           {voice.recording&&<T size={12} tone="muted">Speak naturally, then tap ■ to stop.</T>}
         </View>}
         <View style={{position:'absolute',right:6,bottom:6}}>
           <MicButton recording={voice.recording} sending={voice.sending} disabled={!!busy&&busy!=='voice'} onPress={voice.toggle}/>
         </View>
       </View>
-      <Button kind="primary" icon={Sparkles} disabled={!!busy||voice.recording||!text.trim()} onPress={()=>void send({text:text.trim()},'text')}>
-        {busy==='text'?'Logging…':'Log it'}
+      <Button kind="primary" icon={mode==='log'?Sparkles:Search} disabled={!!busy||voice.recording||!text.trim()}
+        onPress={()=>void (mode==='log'?send({text:text.trim()},'text'):ask({text:text.trim()}))}>
+        {busy==='text'?(mode==='log'?'Logging…':'Working it out…'):mode==='log'?'Log it':'Ask'}
       </Button>
+      {mode==='ask'&&<T size={11} tone="dim">Ask about totals, merchants, categories, bank balances or credit cards, for any period.</T>}
     </Card></FadeIn>
 
-    <FadeIn delay={stagger(2,70)} style={{gap:10}}>
+    {mode==='ask'&&error&&<Notice>{error}</Notice>}
+    {mode==='ask'&&answer&&<AnswerCard answer={answer} onOpenEntry={onOpenEntry}/>}
+    {mode==='log'&&<FadeIn delay={stagger(2,70)} style={{gap:10}}>
       <View style={[s.row,{gap:8}]}>
         <View style={{flex:1,height:1,backgroundColor:c.border}}/><T size={11} tone="muted">or scan a receipt</T><View style={{flex:1,height:1,backgroundColor:c.border}}/>
       </View>
@@ -182,9 +231,9 @@ export function AiScreen({client,onDraft}:{client:LedgerClient;onDraft:(draft:Ai
       </View>
       {busy==='photo'&&<View style={[s.row,{gap:8,justifyContent:'center',paddingVertical:4}]}><ActivityIndicator color={c.accent}/><T size={13} tone="muted">Reading the photo and logging it…</T></View>}
       {error&&<Notice>{error}</Notice>}
-    </FadeIn>
+    </FadeIn>}
 
-    <FadeIn delay={stagger(3,70)}><Card style={{padding:14,gap:12}}>
+    {mode==='log'&&<FadeIn delay={stagger(3,70)}><Card style={{padding:14,gap:12}}>
       <Label>How it works</Label>
       {steps.map(({icon:Icon,title,detail},index)=><View key={title} style={[s.row,{gap:12,alignItems:'flex-start'}]}>
         <View style={{width:30,height:30,borderRadius:15,alignItems:'center',justifyContent:'center',backgroundColor:c.raised,borderWidth:1,borderColor:c.border}}>
@@ -192,7 +241,7 @@ export function AiScreen({client,onDraft}:{client:LedgerClient;onDraft:(draft:Ai
         </View>
         <View style={{flex:1,gap:2}}><View style={[s.row,{gap:6}]}><Icon size={14} color={c.muted}/><T size={13} weight="bold">{title}</T></View><T size={12} tone="muted">{detail}</T></View>
       </View>)}
-    </Card></FadeIn>
+    </Card></FadeIn>}
 
     <View style={[s.row,{gap:8,alignItems:'flex-start',paddingHorizontal:2}]}>
       <ShieldCheck size={14} color={c.dim}/>
