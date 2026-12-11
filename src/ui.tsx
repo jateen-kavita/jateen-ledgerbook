@@ -14,7 +14,7 @@ export const light={bg:'#F5F3F0',side:'#F0EDE8',surface:'#FFFEFC',raised:'#F1EFE
   text:'#211C18',muted:'#615B55',dim:'#6C655E',accent:'#8F4224',copper:'#DF9473',teal:'#006E69',coral:'#9D352D',netFlow:'#61429F',ink:'#25140D'};
 export const Theme=createContext(dark);
 // ---------- Motion ----------
-const nativeDriver=Platform.OS!=='web';
+export const nativeDriver=Platform.OS!=='web';
 /** True when the person has turned on Reduce Motion; animations then jump straight to their end state. */
 export function useReducedMotion() {
   const [reduced,setReduced]=useState(false);
@@ -154,11 +154,13 @@ export function Segments<K extends string>({items,value,onChange,rounded=false}:
   const index=items.findIndex(item=>item.key===value);
   const [width,setWidth]=useState(0);
   const [position]=useState(()=>new Animated.Value(Math.max(0,index)));
+  // Same colour for every option → nothing to blend, so the slide can run on the native thread and stay smooth.
+  const oneColor=items.every(item=>(item.color??c.edge)===(items[0].color??c.edge));
   // The highlighted pill glides to the chosen option and blends into its colour.
   useEffect(()=>{
     if(index<0)return;
     if(reduced){position.setValue(index);return;}
-    Animated.spring(position,{toValue:index,useNativeDriver:false,speed:18,bounciness:6}).start();
+    Animated.spring(position,{toValue:index,useNativeDriver:nativeDriver&&oneColor,speed:20,bounciness:5}).start();
   },[index,reduced]);
   const gap=4,pad=4;
   const each=width>0?(width-pad*2-gap*(items.length-1))/items.length:0;
@@ -166,7 +168,7 @@ export function Segments<K extends string>({items,value,onChange,rounded=false}:
   return <View accessibilityRole="tablist" onLayout={event=>setWidth(event.nativeEvent.layout.width-2)}
     style={{flex:1,flexDirection:'row',gap,padding:pad,borderRadius:radius,borderWidth:1,borderColor:c.border,backgroundColor:c.raised}}>
     {index>=0&&each>0&&<Animated.View pointerEvents="none" style={{position:'absolute',top:pad,bottom:pad,left:pad,width:each,borderRadius:radius,
-      backgroundColor:items.length>1?position.interpolate({inputRange:range,outputRange:items.map(item=>item.color??c.edge)}):(items[0].color??c.edge),
+      backgroundColor:items.length>1&&!oneColor?position.interpolate({inputRange:range,outputRange:items.map(item=>item.color??c.edge)}):(items[0].color??c.edge),
       transform:[{translateX:items.length>1?position.interpolate({inputRange:range,outputRange:range.map(i=>i*(each+gap))}):0}]}}/>}
     {items.map(item=><Pressable key={item.key} accessibilityRole="tab" accessibilityState={{selected:item.key===value}} onPress={()=>onChange(item.key)}
       style={{flex:1,minHeight:34,borderRadius:radius,alignItems:'center',justifyContent:'center',paddingHorizontal:3,

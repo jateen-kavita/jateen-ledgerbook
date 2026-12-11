@@ -1,5 +1,5 @@
-import React,{useState} from 'react';
-import {Pressable,TextInput,View} from 'react-native';
+import React,{useEffect,useRef,useState} from 'react';
+import {Animated,Easing,Pressable,TextInput,View} from 'react-native';
 import {ArrowLeftRight,CalendarDays,ChevronDown,ChevronLeft,ChevronRight,List,CreditCard,Download,FileText,Eye,EyeOff,Info,Landmark,Plus,ReceiptText,Search,Tags} from 'lucide-react-native';
 import {accountBalance,cardActivity,dayTotals,cardConsumed,dateLabel,inr,isCreditCardMethod,kinds,parsePaise,today,transactionRowKey,transactionRows,validDate,type Account,type Filters,type Kind,type Ledger,type Method,type TransactionRow} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
@@ -8,7 +8,7 @@ import {useSwipeRows} from './SwipeActions';
 import {exportStatement} from './Receipt';
 import {monthName,monthRange,recentMonths} from '../shared/statement';
 import {playSound} from './sounds';
-import {Button,Card,Chip,Segments,DateField,Empty,FadeIn,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,stagger,font,paymentColor,s,useMedium,useTheme,useToast} from './ui';
+import {Button,Card,Chip,Segments,nativeDriver,useReducedMotion,DateField,Empty,FadeIn,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,stagger,font,paymentColor,s,useMedium,useTheme,useToast} from './ui';
 
 export function Transactions({ledger,client,openEntry,onActions,add,onExport,onSwipeAction}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;onActions:(id:string)=>void;add:()=>void;onExport:(filters:Filters)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void}) {
   const c=useTheme();
@@ -62,16 +62,16 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
         <Button kind="ghost" style={exportStyle} icon={FileText} onPress={()=>setStatement(true)}>Export PDF</Button>
       </View>
     </View>
-    {view==='calendar'&&<FadeIn key="calendar" slideX={28} offset={0} duration={320}><CalendarMonth month={month} setMonth={setMonth} picked={picked} pick={setPicked} daily={daily}>
+    <Pane active={view==='calendar'} from={28}><CalendarMonth month={month} setMonth={setMonth} picked={picked} pick={setPicked} daily={daily}>
       {(daily.get(picked)??[]).length?<FadeIn key={picked} offset={8} duration={220} style={{gap:8}}>
         <DayHeader date={picked} rows={daily.get(picked)??[]}/>
         <Card style={{overflow:'hidden'}}>{(daily.get(picked)??[]).map((row,i,rows)=>swipe.wrap(row,<EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
           onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>))}</Card>
       </FadeIn>:<Card><Empty icon={CalendarDays} title={`Nothing on ${dateLabel(picked)}`} detail="Tap another day, or add a transaction."
         action={<Button onPress={add}>Add a transaction</Button>}/></Card>}
-    </CalendarMonth></FadeIn>}
+    </CalendarMonth></Pane>
     {/* Re-keyed on every search or filter change so the new results fade in. */}
-    {view==='list'&&<FadeIn key={view+JSON.stringify(filters)} slideX={-28} offset={0} duration={320} style={{gap:15}}>
+    <Pane active={view==='list'} from={-28}><FadeIn key={JSON.stringify(filters)} offset={8} duration={220} style={{gap:15}}>
     {[...groups].map(([date,rows],index)=><FadeIn key={date} delay={stagger(index,40)} offset={10} duration={240} style={{gap:8}}>
       <DayHeader date={date} rows={daily.get(date)??rows}/>
       <Card style={{overflow:'hidden'}}>{rows.map((row,i)=>swipe.wrap(row,<EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
@@ -81,7 +81,7 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
     {!matches.length&&<Card><Empty icon={ReceiptText} title={ledger.entries.length?'No matching transactions':'No transactions yet'}
       detail={ledger.entries.length?'Try a different search or remove a filter.':'Add a debit, credit, or transfer to begin.'}
       action={<Button onPress={ledger.entries.length?()=>setFilters({}):add}>{ledger.entries.length?'Clear search and filters':'Add a transaction'}</Button>}/></Card>}
-    </FadeIn>}
+    </FadeIn></Pane>
     {swipe.popup}
     {statement&&<StatementSheet ledger={ledger} close={()=>setStatement(false)}/>}
     {panel&&<Sheet title={choices.find(choice=>choice.field===panel)?.label??'Date range'} onClose={()=>setPanel(null)}>
@@ -95,6 +95,27 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
       {panel==='date'&&<Button onPress={()=>setDraft({...draft,start:'',end:''})}>Clear dates</Button>}</View>
     </Sheet>}
   </View>;
+}
+/**
+ * One of the List / Calendar views. It is built the first time it is shown and then kept, so
+ * switching back and forth only slides and fades (on the native thread) instead of rebuilding.
+ */
+function Pane({active,from,children}:{active:boolean;from:number;children:React.ReactNode}) {
+  const reduced=useReducedMotion();
+  const [built,setBuilt]=useState(active);
+  const value=useRef(new Animated.Value(1)).current;
+  useEffect(()=>{
+    if(!active)return;
+    setBuilt(true);
+    if(reduced){value.setValue(1);return;}
+    value.setValue(0);
+    const run=Animated.timing(value,{toValue:1,duration:260,easing:Easing.out(Easing.cubic),useNativeDriver:nativeDriver});
+    run.start();
+    return ()=>run.stop();
+  },[active]);
+  if(!built&&!active)return null;
+  return <Animated.View style={{display:active?'flex':'none',gap:15,opacity:value,
+    transform:[{translateX:value.interpolate({inputRange:[0,1],outputRange:[from,0]})}]}}>{children}</Animated.View>;
 }
 /** Short amount for a calendar cell: 849, 1.2k, 45k, 1.5L. */
 export function shortInr(paise:number) {
@@ -129,14 +150,14 @@ function CalendarMonth({month,setMonth,picked,pick,daily,children}:{month:string
         <View style={{alignItems:'center',gap:2}}>
           <T size={16} weight="bold">{label}</T>
           <View style={[s.row,{gap:10}]}>
-            <T size={11} weight="medium" style={{color:c.coral}}>Spent −{inr(monthSpent)}</T>
+            <T size={11} weight="medium" style={{color:c.coral}}>Spent {monthSpent?"−":""}{inr(monthSpent)}</T>
             {monthIn>0&&<T size={11} weight="medium" style={{color:c.teal}}>In +{inr(monthIn)}</T>}
           </View>
         </View>
         <Pressable accessibilityLabel="Next month" onPress={()=>shift(1)} hitSlop={10} style={{padding:6}}><ChevronRight size={20} color={c.muted}/></Pressable>
       </View>
       <View style={{flexDirection:'row'}}>{weekdays.map((d,i)=><T key={i} size={10} tone="dim" weight="bold" style={{flex:1,textAlign:'center',letterSpacing:1}}>{d}</T>)}</View>
-      <FadeIn key={month} slideX={dir*36} offset={0} duration={300} style={{gap:4}}>{Array.from({length:cells.length/7},(_,w)=><FadeIn key={w} delay={stagger(w,35)} offset={8} duration={260} style={{flexDirection:'row',gap:4}}>
+      <FadeIn key={month} slideX={dir*36} offset={0} duration={300} style={{gap:4}}>{Array.from({length:cells.length/7},(_,w)=><View key={w} style={{flexDirection:'row',gap:4}}>
         {cells.slice(w*7,w*7+7).map((date,i)=>{
           if(!date)return <View key={i} style={{flex:1}}/>;
           const t=totals.get(date)!;
@@ -151,7 +172,7 @@ function CalendarMonth({month,setMonth,picked,pick,daily,children}:{month:string
             {t.spent>0&&<T size={9.5} weight="bold" style={{color:selected?c.ink:c.coral}}>−{shortInr(t.spent)}</T>}
             {t.received>0&&<T size={9.5} weight="bold" style={{color:selected?c.ink:c.teal}}>+{shortInr(t.received)}</T>}
           </Pressable>;})}
-      </FadeIn>)}</FadeIn>
+      </View>)}</FadeIn>
       <View style={[s.row,{gap:12,justifyContent:'center'}]}>
         <View style={[s.row,{gap:5}]}><View style={{width:10,height:10,borderRadius:3,backgroundColor:c.coral+'66'}}/><T size={10} tone="muted">Darker = spent more</T></View>
         <T size={10} weight="bold" style={{color:c.coral}}>−Spent</T><T size={10} weight="bold" style={{color:c.teal}}>+Money in</T>
