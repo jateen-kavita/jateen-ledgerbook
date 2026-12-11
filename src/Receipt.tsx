@@ -7,7 +7,7 @@ import {captureRef} from 'react-native-view-shot';
 import {ArrowLeft,BadgeCheck,CalendarDays,CreditCard,Download,Edit3,House,Landmark,ReceiptText,Share2,StickyNote,Tags,Trash2} from 'lucide-react-native';
 import {dateLabel,entryKindLabel,inr,isCreditCardMethod,signedAmount,type Entry,type Filters,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
-import {Busy,Button,Card,FullScreen,IconButton,IconTile,Label,Notice,T,categoryIcon,font,paymentColor,s,useTheme} from './ui';
+import {Busy,Button,Card,FullScreen,IconButton,IconTile,Label,Notice,T,categoryIcon,editColor,font,paymentColor,s,useTheme} from './ui';
 
 const banner=require('../assets/receipt-banner.png');
 const seal=require('../assets/rupee.png');
@@ -186,7 +186,7 @@ export function Saved({row,ledger,onHome,onReceipt}:{row:Entry;ledger:Ledger;onH
     </View>
   </FullScreen>;
 }
-export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,navigation,actions=false,confirmDelete=false}:{id:string;client:LedgerClient;ledger:Ledger;onClose:()=>void;onEdit:(entry:Entry)=>void;onDelete:()=>void;onNoteSaved:()=>void;navigation?:React.ReactNode;actions?:boolean;confirmDelete?:boolean}) {
+export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,navigation,actions=false,confirmDelete=false,start}:{id:string;client:LedgerClient;ledger:Ledger;onClose:()=>void;onEdit:(entry:Entry)=>void;onDelete:()=>void;onNoteSaved:()=>void;navigation?:React.ReactNode;actions?:boolean;confirmDelete?:boolean;start?:'notes'}) {
   const c=useTheme();
   const [entry,setEntry]=useState<Entry|null>(null);
   const [error,setError]=useState('');
@@ -209,12 +209,17 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
       .catch(error=>{if(active)setError(errorText(error));}).finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;};
   },[id,client,generation]);
+  // Opened from a swipe action: jump straight into the notes editor once the entry loads.
+  const startedNotes=useRef(false);
+  useEffect(()=>{
+    if(start==='notes'&&entry&&!startedNotes.current){startedNotes.current=true;setNoteDraft(entry.note);}
+  },[start,entry]);
   async function saveNote() {
     if(!entry||noteDraft===null||noteRequest.current||noteStale)return;
     noteRequest.current=true;setSavingNote(true);setNoteError('');
     try{
       const saved=await client.call<Entry>('entry-notes/'+entry.id,'PATCH',{note:noteDraft,version:entry.version});
-      setEntry(saved);setNoteDraft(null);onNoteSaved();
+      setEntry(saved);setNoteDraft(null);onNoteSaved();if(start==='notes')onClose();
     }catch(error){
       if(error instanceof ApiError&&error.status===409)setNoteStale(true);
       setNoteError(errorText(error));
@@ -257,6 +262,7 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
     const closeNotes=()=>{
       if(noteRequest.current)return;
       setNoteDraft(null);setNoteError('');
+      if(start==='notes'){onClose();return;}
       if(noteStale){setNoteStale(false);reload(value=>value+1);}
     };
     return <FullScreen key="receipt-note-editor" avoidKeyboard onClose={closeNotes}
@@ -280,10 +286,17 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
       <Button kind="danger" disabled={deleting} onPress={()=>void remove()}>{deleting?'Deleting…':'Delete transaction'}</Button>
       <Button disabled={deleting} onPress={()=>setConfirm(false)}>Cancel</Button>
     </View>
-  </View>:<View style={s.wrap}>
-    <Button icon={Edit3} onPress={()=>onEdit(entry)}>Edit</Button>
-    <Button icon={Trash2} kind="danger" onPress={()=>setConfirm(true)}>Delete</Button>
-    <Button icon={StickyNote} onPress={()=>{setNoteError('');setNoteDraft(entry.note);}}>{entry.note?'Edit notes':'Add notes'}</Button>
+  </View>:<View style={{flexDirection:'row',gap:8}}>
+    {([
+      {key:'notes',label:entry.note?'Edit notes':'Add notes',icon:StickyNote,color:c.netFlow,press:()=>{setNoteError('');setNoteDraft(entry.note);}},
+      {key:'edit',label:'Edit',icon:Edit3,color:editColor(c),press:()=>onEdit(entry)},
+      {key:'delete',label:'Delete',icon:Trash2,color:c.coral,press:()=>setConfirm(true)},
+    ] as const).map(action=><Pressable key={action.key} accessibilityRole="button" onPress={action.press}
+      style={({pressed})=>[s.row,{flex:1,minWidth:0,gap:6,minHeight:44,paddingHorizontal:8,justifyContent:'center',borderRadius:11,borderWidth:1,
+        borderColor:action.color+'70',backgroundColor:action.color+(pressed?'38':'20')}]}>
+      <action.icon size={16} color={action.color} strokeWidth={2}/>
+      <T size={13} weight="bold" lines={1} style={{color:action.color,flexShrink:1}}>{action.label}</T>
+    </Pressable>)}
   </View>);
   return <FullScreen onClose={sharePreview?()=>setSharePreview(null):onClose}
     header={(!entry||sharePreview)?<View style={s.row}><IconButton label="Back" icon={ArrowLeft} onPress={()=>sharePreview?setSharePreview(null):onClose()}/>

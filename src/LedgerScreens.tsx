@@ -4,15 +4,17 @@ import {ArrowLeftRight,CalendarDays,ChevronDown,CreditCard,Download,Eye,EyeOff,I
 import {accountBalance,cardActivity,dayTotals,cardConsumed,dateLabel,inr,isCreditCardMethod,kinds,parsePaise,today,transactionRowKey,transactionRows,validDate,type Account,type Filters,type Kind,type Ledger,type Method,type TransactionRow} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {CashFlow,EntryRow} from './Dashboard';
+import {SwipeRow,type SwipeAction} from './SwipeActions';
 import {Button,Card,Chip,DateField,Empty,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,font,paymentColor,s,useMedium,useTheme} from './ui';
 
-export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:Ledger;openEntry:(id:string)=>void;onActions:(id:string)=>void;add:()=>void;onExport:(filters:Filters)=>void}) {
+export function Transactions({ledger,openEntry,onActions,add,onExport,onSwipeAction}:{ledger:Ledger;openEntry:(id:string)=>void;onActions:(id:string)=>void;add:()=>void;onExport:(filters:Filters)=>void;onSwipeAction:(id:string,action:SwipeAction)=>void}) {
   const c=useTheme();
   const [filters,setFilters]=useState<Filters>({});
   const [draft,setDraft]=useState<Filters>({});
   const [panel,setPanel]=useState<'date'|'accountId'|'categoryId'|'kind'|null>(null);
   const [error,setError]=useState('');
   const [limit,setLimit]=useState(50);
+  const [swiped,setSwiped]=useState<string|null>(null);
   const matches=transactionRows(ledger,filters);
   const groups=new Map<string,typeof matches>();
   for(const row of matches.slice(0,limit)) groups.set(row.date,[...(groups.get(row.date)??[]),row]);
@@ -52,8 +54,12 @@ export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:L
     </View>
     {[...groups].map(([date,rows])=><View key={date} style={{gap:8}}>
       <DayHeader date={date} rows={daily.get(date)??rows}/>
-      <Card style={{overflow:'hidden'}}>{rows.map((row,i)=><EntryRow key={transactionRowKey(row)} entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
-        onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>)}</Card>
+      <Card style={{overflow:'hidden'}}>{rows.map((row,i)=>{const key=transactionRowKey(row);
+        return <SwipeRow key={key} open={swiped===key} onOpen={()=>setSwiped(key)} onClose={()=>setSwiped(current=>current===key?null:current)}
+          hasNote={!!row.note} onAction={action=>onSwipeAction(row.id,action)}>
+          <EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
+            onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>
+        </SwipeRow>;})}</Card>
     </View>)}
     {matches.length>limit&&<Button onPress={()=>setLimit(limit+50)}>Load more transactions</Button>}
     {!matches.length&&<Card><Empty icon={ReceiptText} title={ledger.entries.length?'No matching transactions':'No transactions yet'}

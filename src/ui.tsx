@@ -51,6 +51,7 @@ export function Segments<K extends string>({items,value,onChange,rounded=false}:
     </Pressable>)}
   </View>;
 }
+export const editColor=(theme:typeof dark)=>theme===dark?'#89AFD4':'#126683';
 export function paymentColor(name:string,theme:typeof dark) {
   if(isDebitCardName(name))return theme===dark?'#ABE37E':'#3B671E';
   const palette=theme===dark?['#A78BFA','#FBBF24','#38BDF8',theme.teal]:['#6A43A8','#835700','#126683',theme.teal];

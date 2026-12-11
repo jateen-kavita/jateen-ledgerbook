@@ -25,7 +25,7 @@ const tabs=[
   {key:'settings',label:'Settings',icon:SettingsIcon},
 ] as const;
 type Tab=typeof tabs[number]['key'];
-type Overlay={type:'entry';entry?:Entry;initial?:Kind;source?:string}|{type:'receipt';id:string;actions?:boolean;confirmDelete?:boolean}|{type:'saved';entry:Entry}|null;
+type Overlay={type:'entry';entry?:Entry;initial?:Kind;source?:string}|{type:'receipt';id:string;actions?:boolean;confirmDelete?:boolean;start?:'notes'}|{type:'saved';entry:Entry}|null;
 
 function Brand(){
   const c=useTheme();
@@ -157,6 +157,12 @@ export default function App(){
               {actual==='accounts'&&<Accounts ledger={ledger} client={session.client} masked={session.settings.mask} refresh={session.reload} first={first} showHeading={!wide}
                 transfer={source=>setOverlay({type:'entry',initial:'transfer',source})}/>}
               {actual==='transactions'&&<Transactions ledger={ledger} openEntry={openEntry} onActions={id=>openEntry(id,true)} add={add}
+                onSwipeAction={(id,action)=>{
+                  if(action==='edit'){const entry=ledger.entries.find(row=>row.id===id);if(entry)setOverlay({type:'entry',entry});}
+                  else if(action==='delete')setOverlay({type:'receipt',id,actions:true,confirmDelete:true});
+                  else if(action==='notes')setOverlay({type:'receipt',id,start:'notes'});
+                  else openEntry(id);
+                }}
                 onExport={filters=>{setExportError('');void doExport(filters).catch(error=>setExportError(errorText(error)));}}/>}
               {actual==='settings'&&<Settings session={session} ledger={ledger} onExport={doExport}/>}
             </>}
@@ -167,7 +173,7 @@ export default function App(){
             onSaved={(entry,updated)=>{void session.reload();setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
             onStale={id=>{void session.reload();openEntry(id);}}/>}
           {ledger&&overlay?.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}/>}
-          {ledger&&overlay?.type==='receipt'&&<Receipt key={overlay.id} id={overlay.id} actions={overlay.actions} confirmDelete={overlay.confirmDelete} client={session.client} ledger={ledger}
+          {ledger&&overlay?.type==='receipt'&&<Receipt key={overlay.id+(overlay.start??'')} id={overlay.id} actions={overlay.actions} confirmDelete={overlay.confirmDelete} start={overlay.start} client={session.client} ledger={ledger}
             navigation={!wide?<BottomBar active={actual} go={next=>{setOverlay(null);go(next);}} add={add} disabled={!!session.loadError}/>:undefined}
             onClose={()=>setOverlay(null)} onEdit={entry=>setOverlay({type:'entry',entry})} onNoteSaved={()=>void session.reload()}
             onDelete={()=>{setOverlay(null);void session.reload();}}/>}
