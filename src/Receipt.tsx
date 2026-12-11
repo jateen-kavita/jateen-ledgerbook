@@ -239,11 +239,42 @@ function ReceiptDetails({row,ledger,privateFields,includeNote=privateFields}:{ro
     {!!pairs['Original expense']&&<T size={10} tone="muted" weight="mono" style={{paddingHorizontal:3}}>Original {pairs['Original expense']}</T>}
   </>;
 }
-export function Saved({row,ledger,onHome,onReceipt}:{row:Entry;ledger:Ledger;onHome:()=>void;onReceipt:()=>void}){
+function ShareCards({onPick}:{onPick:(key:'share'|'download')=>void}) {
+  const c=useTheme();
+  return <View style={{flexDirection:'row',gap:8}}>
+    {([{label:'Share',key:'share',icon:Share2,color:c.accent},{label:'Download',key:'download',icon:Download,color:c.teal}] as const).map(action=><Pressable
+      accessibilityRole="button" key={action.key} onPress={()=>onPick(action.key)}
+      style={[s.row,{flex:1,gap:7,padding:9,minHeight:67,borderWidth:1,borderRadius:13,borderColor:action.color+'70',backgroundColor:action.color+'20'}]}>
+      <IconTile icon={action.icon} color={action.color} size={34}/>
+      <View style={{flex:1}}><T size={15} weight="bold" style={{color:action.color}}>{action.label}</T><T size={11} tone="muted">Receipt image</T></View>
+    </Pressable>)}
+  </View>;
+}
+function ManageButtons({hasNote,onNotes,onEdit,onDelete}:{hasNote:boolean;onNotes:()=>void;onEdit:()=>void;onDelete:()=>void}) {
+  const c=useTheme();
+  return <View style={{flexDirection:'row',gap:8}}>
+    {([
+      {key:'notes',label:hasNote?'Edit notes':'Add notes',icon:StickyNote,color:c.netFlow,press:onNotes},
+      {key:'edit',label:'Edit',icon:Edit3,color:editColor(c),press:onEdit},
+      {key:'delete',label:'Delete',icon:Trash2,color:c.coral,press:onDelete},
+    ] as const).map(action=><Pressable key={action.key} accessibilityRole="button" onPress={action.press}
+      style={({pressed})=>[s.row,{flex:1,minWidth:0,gap:6,minHeight:44,paddingHorizontal:8,justifyContent:'center',borderRadius:11,borderWidth:1,
+        borderColor:action.color+'70',backgroundColor:action.color+(pressed?'38':'20')}]}>
+      <action.icon size={16} color={action.color} strokeWidth={2}/>
+      <T size={13} weight="bold" lines={1} style={{color:action.color,flexShrink:1}}>{action.label}</T>
+    </Pressable>)}
+  </View>;
+}
+export function Saved({row,ledger,client,onHome,onReceipt,onEdit,onNotes,onDeleted}:{row:Entry;ledger:Ledger;client:LedgerClient;onHome:()=>void;onReceipt:()=>void;
+  onEdit:(entry:Entry)=>void;onNotes:()=>void;onDeleted:()=>void}){
   const c=useTheme();
   const [time,setTime]=useState(10);
+  const [paused,setPaused]=useState(false);
+  const [quick,setQuick]=useState<'share'|'download'|'delete'|null>(null);
   const go=useRef(onHome);go.current=onHome;
+  const act=(action:'share'|'download'|'delete')=>{setPaused(true);setQuick(action);};
   useEffect(()=>{
+    if(paused)return;
     const started=Date.now();
     const timer=setInterval(()=>{
       const next=Math.max(0,10-Math.floor((Date.now()-started)/1000));
@@ -251,16 +282,20 @@ export function Saved({row,ledger,onHome,onReceipt}:{row:Entry;ledger:Ledger;onH
       if(next===0){clearInterval(timer);go.current();}
     },250);
     return ()=>clearInterval(timer);
-  },[row.id]);
+  },[row.id,paused]);
   return <FullScreen onClose={onHome}>
     <ReceiptArtwork row={row} title="All logged, Jateen!"/>
     <ReceiptDetails row={row} ledger={ledger} privateFields/>
+    <ShareCards onPick={act}/>
+    <ManageButtons hasNote={!!row.note} onNotes={()=>{setPaused(true);onNotes();}} onEdit={()=>{setPaused(true);onEdit(row);}} onDelete={()=>act('delete')}/>
+    {quick&&<QuickReceiptAction key={quick} entry={row} ledger={ledger} client={client} action={quick} onDone={()=>setQuick(null)}
+      onDeleted={()=>{onDeleted();onHome();}}/>}
     <View style={{gap:9,paddingTop:7,marginTop:'auto'}}>
-      <View style={[s.row,{justifyContent:'center'}]}>
+      {!paused&&<View style={[s.row,{justifyContent:'center'}]}>
         <View style={{width:37,height:37,alignItems:'center',justifyContent:'center',borderRadius:20,borderWidth:1,borderColor:c.teal+'70',backgroundColor:c.teal+'24'}}>
           <T size={12} weight="mono" tone="teal">{time}s</T>
         </View><T size={13} tone="muted">Heading home automatically</T>
-      </View>
+      </View>}
       <Button kind="primary" icon={House} onPress={onHome} style={{minHeight:47,borderRadius:28,backgroundColor:'#FFB4AB'}}>Go to Home</Button>
       <Button kind="ghost" onPress={onReceipt} style={{minHeight:32,paddingVertical:5}}>View receipt</Button>
     </View>
@@ -271,8 +306,8 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
   const [entry,setEntry]=useState<Entry|null>(null);
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
-  const [sharing,setSharing]=useState(false);
-  const [sharePreview,setSharePreview]=useState<'share'|'download'|null>(null);
+  // Share/Download act straight away (no preview step).
+  const [quick,setQuick]=useState<'share'|'download'|null>(null);
   const [deleting,setDeleting]=useState(false);
   const [confirm,setConfirm]=useState(confirmDelete);
   const [generation,reload]=useState(0);
@@ -281,7 +316,6 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
   const [noteStale,setNoteStale]=useState(false);
   const [savingNote,setSavingNote]=useState(false);
   const noteRequest=useRef(false);
-  const exportCard=useRef<React.ComponentRef<typeof View>>(null);
   useEffect(()=>{
     let active=true;
     setLoading(true);setError('');setEntry(null);
@@ -315,17 +349,6 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
       if((error as {status?:number}).status===409){reload(generation+1);setError('This entry changed. Review the latest version before deleting.');}
     }finally{setDeleting(false);}
   }
-  async function share(save:boolean) {
-    if(!entry||sharing)return;
-    setSharing(true);setError('');
-    try {
-      await shareReceiptImage(entry,ledger,save,exportCard);
-    } catch(error) {
-      if(!(error instanceof Error&&error.name==='AbortError'))setError(errorText(error));
-    } finally {
-      setSharing(false);
-    }
-  }
   if(noteDraft!==null) {
     const closeNotes=()=>{
       if(noteRequest.current)return;
@@ -353,46 +376,20 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
       <Button kind="danger" disabled={deleting} onPress={()=>void remove()}>{deleting?'Deleting…':'Delete transaction'}</Button>
       <Button disabled={deleting} onPress={()=>setConfirm(false)}>Cancel</Button>
     </View>
-  </View>:<View style={{flexDirection:'row',gap:8}}>
-    {([
-      {key:'notes',label:entry.note?'Edit notes':'Add notes',icon:StickyNote,color:c.netFlow,press:()=>{setNoteError('');setNoteDraft(entry.note);}},
-      {key:'edit',label:'Edit',icon:Edit3,color:editColor(c),press:()=>onEdit(entry)},
-      {key:'delete',label:'Delete',icon:Trash2,color:c.coral,press:()=>setConfirm(true)},
-    ] as const).map(action=><Pressable key={action.key} accessibilityRole="button" onPress={action.press}
-      style={({pressed})=>[s.row,{flex:1,minWidth:0,gap:6,minHeight:44,paddingHorizontal:8,justifyContent:'center',borderRadius:11,borderWidth:1,
-        borderColor:action.color+'70',backgroundColor:action.color+(pressed?'38':'20')}]}>
-      <action.icon size={16} color={action.color} strokeWidth={2}/>
-      <T size={13} weight="bold" lines={1} style={{color:action.color,flexShrink:1}}>{action.label}</T>
-    </Pressable>)}
-  </View>);
-  return <FullScreen onClose={sharePreview?()=>setSharePreview(null):onClose}
-    header={(!entry||sharePreview)?<View style={s.row}><IconButton label="Back" icon={ArrowLeft} onPress={()=>sharePreview?setSharePreview(null):onClose()}/>
-      <T weight="display" size={21}>{sharePreview?'Receipt share preview':'Transaction Receipt'}</T></View>:undefined}
-    footer={!sharePreview?navigation:undefined}>
+  </View>:<ManageButtons hasNote={!!entry.note} onNotes={()=>{setNoteError('');setNoteDraft(entry.note);}} onEdit={()=>onEdit(entry)} onDelete={()=>setConfirm(true)}/>);
+  return <FullScreen onClose={onClose}
+    header={!entry?<View style={s.row}><IconButton label="Back" icon={ArrowLeft} onPress={onClose}/>
+      <T weight="display" size={21}>Transaction Receipt</T></View>:undefined}
+    footer={navigation}>
     {loading&&<Busy/>}
     {error&&<Notice onRetry={!entry?()=>reload(generation+1):undefined}>{error}</Notice>}
     {entry&&<>
-      {!!actions&&!sharePreview&&management}
-      {!sharePreview&&<ReceiptArtwork title="Transaction Receipt" row={entry} close={onClose} showReference/>}
-      <View ref={exportCard} collapsable={false} style={{backgroundColor:c.bg,gap:8,padding:sharePreview?8:0}}>
-        {sharePreview&&<ReceiptArtwork title="Transaction Receipt" row={entry} showReference/>}
-        <ReceiptDetails row={entry} ledger={ledger} privateFields={!sharePreview} includeNote={sharePreview!=='share'}/>
-      </View>
-      {sharePreview?<><T size={12} tone="muted">{sharePreview==='download'?'Saved notes appear in the downloaded image. Account suffixes are hidden.':'Notes and account suffixes are hidden.'}</T>
-        <Button icon={sharePreview==='share'?Share2:Download} disabled={sharing} kind="primary" onPress={()=>void share(sharePreview==='download')}>
-          {sharing?'Preparing…':sharePreview==='share'?'Share image':'Download image'}
-        </Button>
-      </>:<>
-        {!confirm&&<><View style={{flexDirection:'row',gap:8}}>
-          {([{label:'Share',key:'share',icon:Share2,color:c.accent},{label:'Download',key:'download',icon:Download,color:c.teal}] as const).map(action=><Pressable
-            accessibilityRole="button" key={action.key} onPress={()=>setSharePreview(action.key)}
-            style={[s.row,{flex:1,gap:7,padding:9,minHeight:67,borderWidth:1,borderRadius:13,borderColor:action.color+'70',backgroundColor:action.color+'20'}]}>
-            <IconTile icon={action.icon} color={action.color} size={34}/>
-            <View style={{flex:1}}><T size={15} weight="bold" style={{color:action.color}}>{action.label}</T><T size={11} tone="muted">Receipt image</T></View>
-          </Pressable>)}
-        </View></>}
-        {!actions&&management}
-      </>}
+      {!!actions&&management}
+      <ReceiptArtwork title="Transaction Receipt" row={entry} close={onClose} showReference/>
+      <ReceiptDetails row={entry} ledger={ledger} privateFields/>
+      {!confirm&&<ShareCards onPick={setQuick}/>}
+      {!actions&&management}
     </>}
+    {entry&&quick&&<QuickReceiptAction key={quick} entry={entry} ledger={ledger} client={client} action={quick} onDone={()=>setQuick(null)} onDeleted={()=>{}}/>}
   </FullScreen>;
 }

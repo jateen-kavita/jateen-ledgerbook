@@ -170,7 +170,8 @@ export default function App(){
             onClose={()=>overlay.entry?openEntry(overlay.entry.id):setOverlay(null)}
             onSaved={(entry,updated)=>{void session.reload();setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
             onStale={id=>{void session.reload();openEntry(id);}}/>}
-          {ledger&&overlay?.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}/>}
+          {ledger&&overlay?.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} client={session.client} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}
+            onEdit={entry=>setOverlay({type:'entry',entry})} onNotes={()=>setOverlay({type:'receipt',id:overlay.entry.id,start:'notes'})} onDeleted={()=>void session.reload()}/>}
           {ledger&&overlay?.type==='receipt'&&<Receipt key={overlay.id+(overlay.start??'')} id={overlay.id} actions={overlay.actions} confirmDelete={overlay.confirmDelete} start={overlay.start} client={session.client} ledger={ledger}
             navigation={!wide?<BottomBar active={actual} go={next=>{setOverlay(null);go(next);}} add={add} disabled={!!session.loadError}/>:undefined}
             onClose={()=>setOverlay(null)} onEdit={entry=>setOverlay({type:'entry',entry})} onNoteSaved={()=>void session.reload()}
