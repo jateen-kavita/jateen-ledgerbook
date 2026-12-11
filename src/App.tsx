@@ -16,7 +16,7 @@ import {exportCsv,Receipt,Saved} from './Receipt';
 import {Settings} from './Settings';
 import {useLedgerSession} from './session';
 import {errorText} from './client';
-import {Busy,Button,EdgeBack,IconButton,LedgerCovered,Notice,PageHeading,T,Theme,ToastProvider,ToastView,dark,light,s,useTheme,useToast,useWide} from './ui';
+import {Busy,Button,EdgeBack,IconButton,LedgerCovered,Notice,PageHeading,T,FadeIn,Theme,ToastProvider,ToastView,dark,light,s,useTheme,useToast,useWide} from './ui';
 
 const tabs=[
   {key:'home',label:'Home',icon:House},
@@ -150,6 +150,7 @@ function App(){
           <ScrollView key={actual} keyboardShouldPersistTaps="handled" style={{flex:1}}
             refreshControl={Platform.OS==='web'?undefined:<RefreshControl refreshing={refreshing} onRefresh={()=>void refresh()} tintColor={c.accent}/>}
             contentContainerStyle={{width:'100%',maxWidth:1234,alignSelf:'center',paddingTop:wide?24:13,paddingHorizontal:wide?30:16,paddingBottom:wide?28:108,gap:wide?18:12}}>
+            <FadeIn key={actual} offset={10} duration={260} style={{gap:wide?18:12}}>
             {wide?<View style={s.between}>
               <View style={{gap:5,flex:1}}>
                 <T size={wide?34:28} weight="display" style={{letterSpacing:-.9}}>{headlines[actual]}</T>
@@ -169,6 +170,7 @@ function App(){
                 onExport={filters=>{setExportError('');void doExport(filters).catch(error=>setExportError(errorText(error)));}}/>}
               {actual==='settings'&&<Settings session={session} ledger={ledger} onExport={doExport}/>}
             </>}
+            </FadeIn>
           </ScrollView>
           {!wide&&(!first||actual!=='accounts')&&<BottomBar active={actual} go={go} add={add} disabled={!ledger||!!session.loadError}/>}
           {ledger&&overlay?.type==='entry'&&<EntryEditor ledger={ledger} client={session.client} entry={overlay.entry} initial={overlay.initial} source={overlay.source}

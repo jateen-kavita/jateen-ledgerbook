@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Image,Platform,Pressable,StyleSheet,TextInput,View} from 'react-native';
+import {Animated,Image,Platform,Pressable,StyleSheet,TextInput,View} from 'react-native';
 import {LinearGradient} from 'expo-linear-gradient';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -7,7 +7,7 @@ import {captureRef} from 'react-native-view-shot';
 import {ArrowLeft,BadgeCheck,CalendarDays,CreditCard,Download,Edit3,House,Landmark,ReceiptText,Share2,StickyNote,Tags,Trash2} from 'lucide-react-native';
 import {dateLabel,entryKindLabel,inr,isCreditCardMethod,signedAmount,type Entry,type Filters,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
-import {Busy,Button,Card,FullScreen,IconButton,IconTile,Label,Notice,Sheet,T,categoryIcon,editColor,font,paymentColor,s,useTheme,useToast} from './ui';
+import {Busy,Button,Card,FadeIn,FullScreen,IconButton,IconTile,Label,Notice,PressScale,Sheet,T,categoryIcon,editColor,font,paymentColor,s,useReducedMotion,useTheme,useToast} from './ui';
 
 const banner=require('../assets/receipt-banner.png');
 const seal=require('../assets/rupee.png');
@@ -243,12 +243,12 @@ function ReceiptDetails({row,ledger,privateFields,includeNote=privateFields}:{ro
 function ShareCards({onPick}:{onPick:(key:'share'|'download')=>void}) {
   const c=useTheme();
   return <View style={{flexDirection:'row',gap:8}}>
-    {([{label:'Share',key:'share',icon:Share2,color:c.accent},{label:'Download',key:'download',icon:Download,color:c.teal}] as const).map(action=><Pressable
+    {([{label:'Share',key:'share',icon:Share2,color:c.accent},{label:'Download',key:'download',icon:Download,color:c.teal}] as const).map(action=><PressScale
       accessibilityRole="button" key={action.key} onPress={()=>onPick(action.key)}
       style={[s.row,{flex:1,gap:7,padding:9,minHeight:67,borderWidth:1,borderRadius:13,borderColor:action.color+'70',backgroundColor:action.color+'20'}]}>
       <IconTile icon={action.icon} color={action.color} size={34}/>
       <View style={{flex:1}}><T size={15} weight="bold" style={{color:action.color}}>{action.label}</T><T size={11} tone="muted">Receipt image</T></View>
-    </Pressable>)}
+    </PressScale>)}
   </View>;
 }
 function ManageButtons({hasNote,onNotes,onEdit,onDelete}:{hasNote:boolean;onNotes:()=>void;onEdit:()=>void;onDelete:()=>void}) {
@@ -258,13 +258,23 @@ function ManageButtons({hasNote,onNotes,onEdit,onDelete}:{hasNote:boolean;onNote
       {key:'notes',label:hasNote?'Edit notes':'Add notes',icon:StickyNote,color:c.netFlow,press:onNotes},
       {key:'edit',label:'Edit',icon:Edit3,color:editColor(c),press:onEdit},
       {key:'delete',label:'Delete',icon:Trash2,color:c.coral,press:onDelete},
-    ] as const).map(action=><Pressable key={action.key} accessibilityRole="button" onPress={action.press}
+    ] as const).map(action=><PressScale key={action.key} accessibilityRole="button" onPress={action.press}
       style={({pressed})=>[s.row,{flex:1,minWidth:0,gap:6,minHeight:44,paddingHorizontal:8,justifyContent:'center',borderRadius:11,borderWidth:1,
         borderColor:action.color+'70',backgroundColor:action.color+(pressed?'38':'20')}]}>
       <action.icon size={16} color={action.color} strokeWidth={2}/>
       <T size={13} weight="bold" lines={1} style={{color:action.color,flexShrink:1}}>{action.label}</T>
-    </Pressable>)}
+    </PressScale>)}
   </View>;
+}
+/** Celebratory pop-in for the "All logged" banner. */
+function SuccessPop({children}:{children:React.ReactNode}) {
+  const reduced=useReducedMotion();
+  const [value]=useState(()=>new Animated.Value(0));
+  useEffect(()=>{
+    if(reduced){value.setValue(1);return;}
+    Animated.spring(value,{toValue:1,useNativeDriver:Platform.OS!=='web',speed:10,bounciness:9}).start();
+  },[reduced]);
+  return <Animated.View style={{gap:8,opacity:value.interpolate({inputRange:[0,.5,1],outputRange:[0,1,1]}),transform:[{scale:value.interpolate({inputRange:[0,1],outputRange:[.9,1]})}]}}>{children}</Animated.View>;
 }
 export function Saved({row,ledger,client,onHome,onReceipt,onEdit,onNotes,onDeleted}:{row:Entry;ledger:Ledger;client:LedgerClient;onHome:()=>void;onReceipt:()=>void;
   onEdit:(entry:Entry)=>void;onNotes:()=>void;onDeleted:()=>void}){
@@ -285,10 +295,10 @@ export function Saved({row,ledger,client,onHome,onReceipt,onEdit,onNotes,onDelet
     return ()=>clearInterval(timer);
   },[row.id,paused]);
   return <FullScreen onClose={onHome}>
-    <ReceiptArtwork row={row} title="All logged, Jateen!"/>
-    <ReceiptDetails row={row} ledger={ledger} privateFields/>
-    <ShareCards onPick={act}/>
-    <ManageButtons hasNote={!!row.note} onNotes={()=>{setPaused(true);onNotes();}} onEdit={()=>{setPaused(true);onEdit(row);}} onDelete={()=>act('delete')}/>
+    <SuccessPop><ReceiptArtwork row={row} title="All logged, Jateen!"/></SuccessPop>
+    <FadeIn delay={160} style={{gap:8}}><ReceiptDetails row={row} ledger={ledger} privateFields/></FadeIn>
+    <FadeIn delay={260}><ShareCards onPick={act}/></FadeIn>
+    <FadeIn delay={320}><ManageButtons hasNote={!!row.note} onNotes={()=>{setPaused(true);onNotes();}} onEdit={()=>{setPaused(true);onEdit(row);}} onDelete={()=>act('delete')}/></FadeIn>
     {quick&&<QuickReceiptAction key={quick} entry={row} ledger={ledger} client={client} action={quick} onDone={()=>setQuick(null)}
       onDeleted={()=>{onDeleted();onHome();}}/>}
     <View style={{gap:9,paddingTop:7,marginTop:'auto'}}>

@@ -5,7 +5,7 @@ import {accountBalance,cardActivity,dayTotals,cardConsumed,dateLabel,inr,isCredi
 import {ApiError,errorText,LedgerClient} from './client';
 import {CashFlow,EntryRow} from './Dashboard';
 import {useSwipeRows} from './SwipeActions';
-import {Button,Card,Chip,DateField,Empty,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,font,paymentColor,s,useMedium,useTheme} from './ui';
+import {Button,Card,Chip,DateField,Empty,FadeIn,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,stagger,font,paymentColor,s,useMedium,useTheme} from './ui';
 
 export function Transactions({ledger,client,openEntry,onActions,add,onExport,onSwipeAction,onDeleted}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;onActions:(id:string)=>void;add:()=>void;onExport:(filters:Filters)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void;onDeleted:()=>void}) {
   const c=useTheme();
@@ -52,11 +52,11 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
         <Button kind="ghost" style={{minHeight:34,paddingHorizontal:7}} icon={Download} onPress={()=>onExport(filters)}>Export CSV</Button>
       </View>
     </View>
-    {[...groups].map(([date,rows])=><View key={date} style={{gap:8}}>
+    {[...groups].map(([date,rows],index)=><FadeIn key={date} delay={stagger(index,55)} style={{gap:8}}>
       <DayHeader date={date} rows={daily.get(date)??rows}/>
       <Card style={{overflow:'hidden'}}>{rows.map((row,i)=>swipe.wrap(row,<EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
         onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>))}</Card>
-    </View>)}
+    </FadeIn>)}
     {matches.length>limit&&<Button onPress={()=>setLimit(limit+50)}>Load more transactions</Button>}
     {!matches.length&&<Card><Empty icon={ReceiptText} title={ledger.entries.length?'No matching transactions':'No transactions yet'}
       detail={ledger.entries.length?'Try a different search or remove a filter.':'Add a debit, credit, or transfer to begin.'}

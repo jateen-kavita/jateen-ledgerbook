@@ -5,7 +5,7 @@ import Svg,{Circle,Path} from 'react-native-svg';
 import {dateLabel,entryKindLabel,filterEntries,inr,periods,rangeFor,signedAmount,summarize,today,transactionRowKey,transactionRows,validDate,type Entry,type Ledger,type Period,type TransactionRow} from '../shared/ledger';
 import {useSwipeRows} from './SwipeActions';
 import type {LedgerClient} from './client';
-import {Button,Card,Chip,DateField,Empty,FullScreen,IconButton,IconTile,Label,Notice,PaymentTag,Sheet,T,entryIcon,s,useMedium,useTheme} from './ui';
+import {Button,Card,Chip,DateField,Empty,FadeIn,FullScreen,IconButton,IconTile,Label,Notice,PaymentTag,Sheet,T,entryIcon,s,stagger,useMedium,useTheme} from './ui';
 
 const amountTone=(entry:Entry)=>entry.kind==='credit'||entry.kind==='refund'?'teal':entry.kind==='transfer'?'muted':'coral';
 export function EntryRow({entry,ledger,onPress,onLongPress,showDate=true,last=false}:{entry:TransactionRow;ledger:Ledger;onPress:()=>void;onLongPress?:()=>void;showDate?:boolean;last?:boolean}) {
@@ -151,8 +151,10 @@ export function Dashboard({ledger,client,openEntry,onActions,onSwipeAction,onDel
       <T size={16} weight="bold">Recent transactions</T>
       <Button onPress={viewAll} icon={ArrowRight} kind="ghost" style={{minHeight:34,paddingVertical:4,paddingHorizontal:3}}>View all</Button>
     </View>
-    <Card style={{overflow:'hidden'}}>{recent.map((entry,i)=>swipe.wrap(entry,<EntryRow entry={entry} ledger={ledger} last={i===recent.length-1}
-      onPress={()=>openEntry(entry.id)} onLongPress={()=>onActions(entry.id)}/>))}
+    <Card style={{overflow:'hidden'}}>{recent.map((entry,i)=><FadeIn key={transactionRowKey(entry)} delay={120+stagger(i,60)} offset={8}>
+      {swipe.wrap(entry,<EntryRow entry={entry} ledger={ledger} last={i===recent.length-1}
+        onPress={()=>openEntry(entry.id)} onLongPress={()=>onActions(entry.id)}/>)}
+    </FadeIn>)}
     {!recent.length&&<Empty icon={ReceiptText} title="No transactions yet" detail="Your first entry will appear here." action={<Button onPress={add}>Add a transaction</Button>}/>}</Card>
   </View>;
   const chart=<SpendingChart categories={categories} ledger={ledger} open={setCategoryId}/>;

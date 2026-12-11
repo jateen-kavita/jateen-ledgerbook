@@ -1,6 +1,6 @@
 import React,{createContext,useContext,useEffect,useRef,useState} from 'react';
 import type {StyleProp} from 'react-native';
-import {ActivityIndicator,KeyboardAvoidingView,Modal,PanResponder,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions,type TextStyle,type ViewProps,type ViewStyle} from 'react-native';
+import {AccessibilityInfo,ActivityIndicator,Animated,Easing,KeyboardAvoidingView,Modal,PanResponder,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions,type TextStyle,type ViewProps,type ViewStyle} from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {LinearGradient} from 'expo-linear-gradient';
@@ -12,6 +12,49 @@ export const dark={bg:'#111315',side:'#151719',surface:'#191C20',raised:'#21252B
 export const light={bg:'#F5F3F0',side:'#F0EDE8',surface:'#FFFEFC',raised:'#F1EFED',border:'#E2DCD5',edge:'#CFC7BE',
   text:'#211C18',muted:'#615B55',dim:'#6C655E',accent:'#8F4224',copper:'#DF9473',teal:'#006E69',coral:'#9D352D',netFlow:'#61429F',ink:'#25140D'};
 export const Theme=createContext(dark);
+// ---------- Motion ----------
+const nativeDriver=Platform.OS!=='web';
+/** True when the person has turned on Reduce Motion; animations then jump straight to their end state. */
+export function useReducedMotion() {
+  const [reduced,setReduced]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    void AccessibilityInfo.isReduceMotionEnabled().then(value=>{if(active)setReduced(value);}).catch(()=>{});
+    const sub=AccessibilityInfo.addEventListener?.('reduceMotionChanged',setReduced);
+    return ()=>{active=false;sub?.remove?.();};
+  },[]);
+  return reduced;
+}
+/** Fades and slides its content up into place when it first appears. */
+export function FadeIn({children,delay=0,offset=12,duration=280,style}:{children:React.ReactNode;delay?:number;offset?:number;duration?:number;style?:StyleProp<ViewStyle>}) {
+  const reduced=useReducedMotion();
+  const [value]=useState(()=>new Animated.Value(0));
+  useEffect(()=>{
+    if(reduced){value.setValue(1);return;}
+    const animation=Animated.timing(value,{toValue:1,duration,delay,easing:Easing.out(Easing.cubic),useNativeDriver:nativeDriver});
+    animation.start();
+    return ()=>animation.stop();
+  },[reduced]);
+  return <Animated.View style={[style,{opacity:value,transform:[{translateY:value.interpolate({inputRange:[0,1],outputRange:[offset,0]})}]}]}>{children}</Animated.View>;
+}
+/** Stagger delay for the n-th item in a list, capped so long lists don't wait. */
+export const stagger=(index:number,step=45)=>Math.min(index,8)*step;
+/** Pressable that gently shrinks while pressed, like native buttons. Layout props stay on the pressable itself. */
+const AnimatedPressable=Animated.createAnimatedComponent(Pressable);
+export function PressScale({children,style,scale=.96,...props}:React.ComponentProps<typeof Pressable>&{scale?:number}) {
+  const [value]=useState(()=>new Animated.Value(1));
+  const [state,setState]=useState({pressed:false,hovered:false});
+  const to=(toValue:number)=>Animated.spring(value,{toValue,useNativeDriver:nativeDriver,speed:40,bounciness:toValue===1?6:0}).start();
+  const resolved=typeof style==='function'?style(state as Parameters<typeof style>[0]):style;
+  return <AnimatedPressable {...props}
+    onPressIn={event=>{setState(x=>({...x,pressed:true}));to(scale);props.onPressIn?.(event);}}
+    onPressOut={event=>{setState(x=>({...x,pressed:false}));to(1);props.onPressOut?.(event);}}
+    onHoverIn={event=>{setState(x=>({...x,hovered:true}));props.onHoverIn?.(event);}}
+    onHoverOut={event=>{setState(x=>({...x,hovered:false}));props.onHoverOut?.(event);}}
+    style={[resolved,{transform:[{scale:value}]}]}>
+    {typeof children==='function'?children(state as Parameters<typeof children>[0]):children}
+  </AnimatedPressable>;
+}
 // Short confirmation messages ("Transaction deleted") shown for 3 seconds.
 type ToastMessage={id:number;text:string};
 const ToastContext=createContext<{toast:ToastMessage|null;show:(text:string)=>void}>({toast:null,show:()=>{}});
@@ -33,13 +76,27 @@ export function ToastProvider({children}:{children:React.ReactNode}) {
 export function ToastView({bottom=118}:{bottom?:number}) {
   const {toast}=useContext(ToastContext);
   const c=useContext(Theme);
-  if(!toast)return null;
-  return <View pointerEvents="none" style={{position:'absolute',left:16,right:16,bottom,alignItems:'center',zIndex:50}}>
+  const reduced=useReducedMotion();
+  const [shown,setShown]=useState<ToastMessage|null>(toast);
+  const [value]=useState(()=>new Animated.Value(0));
+  // Rises up from the bottom while fading in; when it ends it fades out and sinks back down.
+  useEffect(()=>{
+    if(toast){
+      setShown(toast);value.setValue(reduced?1:0);
+      if(!reduced)Animated.timing(value,{toValue:1,duration:340,easing:Easing.out(Easing.cubic),useNativeDriver:nativeDriver}).start();
+      return;
+    }
+    if(reduced){setShown(null);return;}
+    Animated.timing(value,{toValue:0,duration:280,easing:Easing.in(Easing.cubic),useNativeDriver:nativeDriver}).start(({finished})=>{if(finished)setShown(null);});
+  },[toast?.id]);
+  if(!shown)return null;
+  return <Animated.View pointerEvents="none" style={{position:'absolute',left:16,right:16,bottom,alignItems:'center',zIndex:50,opacity:value,
+    transform:[{translateY:value.interpolate({inputRange:[0,1],outputRange:[56,0]})}]}}>
     <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={[s.row,{gap:8,maxWidth:460,paddingHorizontal:14,paddingVertical:10,borderRadius:22,
       borderWidth:1,borderColor:c.teal+'66',backgroundColor:c===dark?'#1C2A2A':'#E3F3F1',shadowColor:'#000',shadowOpacity:.3,shadowRadius:12,shadowOffset:{width:0,height:4},elevation:6}]}>
-      <CheckCircle2 size={17} color={c.teal}/><T size={13} weight="medium" style={{flexShrink:1}}>{toast.text}</T>
+      <CheckCircle2 size={17} color={c.teal}/><T size={13} weight="medium" style={{flexShrink:1}}>{shown.text}</T>
     </View>
-  </View>;
+  </Animated.View>;
 }
 export const LedgerCovered=createContext(false);
 export const useTheme=()=>useContext(Theme);
@@ -96,11 +153,11 @@ export function PaymentTag({name}:{name:string}) {
 export function Button({children,onPress,kind='secondary',disabled=false,icon:Icon,style}:{children:React.ReactNode;onPress:()=>void;kind?:'primary'|'secondary'|'ghost'|'danger';disabled?:boolean;icon?:typeof X;style?:ViewStyle}) {
   const c=useTheme();
   const tone=kind==='primary'?'ink':kind==='danger'?'coral':kind==='ghost'?'accent':'text';
-  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({pressed,hovered}: {pressed:boolean;hovered?:boolean})=>[s.button,{
-    opacity:disabled?.48:pressed?.72:1,backgroundColor:kind==='primary'?c.copper:kind==='ghost'?(hovered?c.raised:'transparent'):hovered?c.raised:c.surface,
+  return <PressScale accessibilityRole="button" disabled={disabled} onPress={onPress} style={({pressed,hovered}: {pressed:boolean;hovered?:boolean})=>[s.button,{
+    opacity:disabled?.48:pressed?.85:1,backgroundColor:kind==='primary'?c.copper:kind==='ghost'?(hovered?c.raised:'transparent'):hovered?c.raised:c.surface,
     borderColor:kind==='primary'?'transparent':kind==='ghost'?'transparent':c.border},style]}>
     {Icon&&<Icon size={16} color={c[tone]} strokeWidth={2}/>}<T size={13} weight="bold" tone={tone}>{children}</T>
-  </Pressable>;
+  </PressScale>;
 }
 export function IconButton({icon:Icon,label,onPress,quiet=false,disabled=false}:{icon:typeof X;label:string;onPress:()=>void;quiet?:boolean;disabled?:boolean}) {
   const c=useTheme();
@@ -112,10 +169,10 @@ export function Chip({label,selected,onPress,icon:Icon,color,tinted=false,single
   const c=useTheme();
   const accent=color??c.accent;
   const colored=selected||tinted;
-  return <Pressable accessibilityRole="button" accessibilityState={{selected:!!selected}} onPress={onPress} style={({pressed,hovered}: {pressed:boolean;hovered?:boolean})=>[s.chip,{flexShrink:singleLine?0:undefined,opacity:pressed?.7:1,borderColor:selected?accent+(tinted?'B0':'80'):tinted?accent+'60':c.border,backgroundColor:selected?accent+(tinted?'30':'1F'):tinted?accent+'12':hovered?c.edge:c.raised}]}>
+  return <PressScale accessibilityRole="button" accessibilityState={{selected:!!selected}} onPress={onPress} style={({pressed,hovered}: {pressed:boolean;hovered?:boolean})=>[s.chip,{flexShrink:singleLine?0:undefined,opacity:pressed?.85:1,borderColor:selected?accent+(tinted?'B0':'80'):tinted?accent+'60':c.border,backgroundColor:selected?accent+(tinted?'30':'1F'):tinted?accent+'12':hovered?c.edge:c.raised}]}>
     {Icon&&<Icon size={14} color={colored?accent:c.muted}/>}
     <T size={12} lines={singleLine?1:undefined} style={colored?{color:accent}:undefined} tone="muted" weight={selected&&tinted?'bold':'medium'}>{label}</T>
-  </Pressable>;
+  </PressScale>;
 }
 export function PaymentMethodRow({methods,value,onChange,label='Payment methods',includeAll=false}:{
   methods:Method[];value:string;onChange:(id:string)=>void;label?:string;includeAll?:boolean;
@@ -182,16 +239,16 @@ export function FullScreen({children,onClose,header,footer,scrollEnabled=true,av
     };
   },[avoidKeyboard]);
   const viewportStyle=avoidKeyboard&&webViewport?{height:webViewport.height,marginTop:webViewport.top,flex:0}:undefined;
-  return <Modal visible animationType="none" onRequestClose={onClose}>
+  return <Modal visible animationType="fade" onRequestClose={onClose}>
     <SafeAreaView edges={['top','left','right']} style={[{flex:1,backgroundColor:c.bg},viewportStyle]}>
-      <KeyboardAvoidingView enabled={avoidKeyboard&&Platform.OS==='ios'} behavior={Platform.OS==='ios'?'padding':undefined}
+      <FadeIn offset={28} duration={320} style={{flex:1}}><KeyboardAvoidingView enabled={avoidKeyboard&&Platform.OS==='ios'} behavior={Platform.OS==='ios'?'padding':undefined}
         style={{flex:1}} accessibilityElementsHidden={covered} importantForAccessibility={covered?'no-hide-descendants':'auto'}>
         {header&&<View style={{width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingVertical:8}}>{header}</View>}
         <ScrollView scrollEnabled={scrollEnabled} keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingTop:8,paddingBottom:inset.bottom+(footer?75:16),gap:8}}>{children}</ScrollView>
         {footer}
         <EdgeBack onBack={onClose} enabled={!covered&&scrollEnabled}/>
         <ToastView bottom={inset.bottom+(footer?96:24)}/>
-      </KeyboardAvoidingView>
+      </KeyboardAvoidingView></FadeIn>
       {covered&&<View style={[StyleSheet.absoluteFill,{backgroundColor:c.bg,alignItems:'center',justifyContent:'center',gap:12}]}>
         <ShieldCheck size={34} color={c.accent}/><T weight="display" size={22}>Ledgerbook</T>
       </View>}
@@ -219,19 +276,29 @@ export function DateField({label,value,onChange,optional=false,onDismiss}:{label
     {open&&Platform.OS==='ios'&&<Button onPress={()=>{setOpen(false);onDismiss?.();}}>Done</Button>}
   </View>;
 }
+function SheetPanel({children,style}:{children:React.ReactNode;style:ViewStyle}) {
+  const reduced=useReducedMotion();
+  const [value]=useState(()=>new Animated.Value(0));
+  useEffect(()=>{
+    if(reduced){value.setValue(1);return;}
+    Animated.spring(value,{toValue:1,useNativeDriver:nativeDriver,speed:14,bounciness:4}).start();
+  },[reduced]);
+  return <Animated.View accessibilityViewIsModal style={[style,{opacity:value.interpolate({inputRange:[0,.4,1],outputRange:[0,1,1]}),
+    transform:[{translateY:value.interpolate({inputRange:[0,1],outputRange:[60,0]})}]}]}>{children}</Animated.View>;
+}
 export function Sheet({title,children,onClose,wide=false}:{title:string;children:React.ReactNode;onClose:()=>void;wide?:boolean}) {
   const c=useTheme();
   const desktop=useMedium();
-  return <Modal visible animationType="none" transparent onRequestClose={onClose}>
+  return <Modal visible animationType="fade" transparent onRequestClose={onClose}>
     <View style={{flex:1,backgroundColor:'#000A',justifyContent:desktop?'center':'flex-end',alignItems:'center',padding:desktop?24:0}}>
       <Pressable accessibilityLabel="Dismiss dialog" style={StyleSheet.absoluteFill} onPress={onClose}/>
-      <View accessibilityViewIsModal style={{width:'100%',maxWidth:wide?700:510,maxHeight:'94%',backgroundColor:c.bg,borderColor:c.border,borderWidth:1,borderRadius:desktop?20:24,overflow:'hidden'}}>
+      <SheetPanel style={{width:'100%',maxWidth:wide?700:510,maxHeight:'94%',backgroundColor:c.bg,borderColor:c.border,borderWidth:1,borderRadius:desktop?20:24,overflow:'hidden'}}>
         <View style={[s.between,{paddingHorizontal:20,paddingTop:13,paddingBottom:13,borderBottomWidth:1,borderBottomColor:c.border}]}>
           <T size={23} weight="display">{title}</T><IconButton icon={X} label="Close" onPress={onClose}/>
         </View>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,paddingBottom:28,gap:16}}>{children}</ScrollView>
         <EdgeBack onBack={onClose} enabled={!desktop}/>
-      </View>
+      </SheetPanel>
     </View>
   </Modal>;
 }
