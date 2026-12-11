@@ -6,14 +6,15 @@ import { localDatabase } from './local-db';
 
 export async function startPreview(port: number, host = '127.0.0.1') {
   const database = await localDatabase(process.env.PREVIEW_DB ?? '.preview-db');
-  const dispatch = handler(database, { demo: true });
+  // Set GEMINI_API_KEY in the terminal before starting the preview to try AI with the sample ledger.
+  const dispatch = handler(database, { demo: true, ai: { key: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL } });
   const server = createServer(async (incoming, outgoing) => {
     try {
       const body: Buffer[] = [];
       let bytes = 0;
       for await (const chunk of incoming) {
         bytes += chunk.length;
-        if (bytes > 32_000) {
+        if (bytes > (incoming.url?.startsWith('/v1/ai/') ? 6_000_000 : 32_000)) {
           outgoing.writeHead(413).end();
           return;
         }

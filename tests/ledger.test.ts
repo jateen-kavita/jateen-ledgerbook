@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import test from 'node:test';
-import {accountBalance,cardActivity,cardConsumed,amountQuery,dayTotals,filterEntries,greeting,monthSummary,groupAmountInput,isCreditCardMethod,parsePaise,rangeFor,summarize,today,transactionRows,validDate,type Entry,type EntryInput,type Ledger,type TransactionRow} from '../shared/ledger';
+import {accountBalance,cardActivity,cardConsumed,amountQuery,dayTotals,entryFromDraft,filterEntries,greeting,monthSummary,groupAmountInput,isCreditCardMethod,parsePaise,rangeFor,summarize,today,transactionRows,validDate,type Entry,type EntryInput,type Ledger,type TransactionRow} from '../shared/ledger';
 import {handler} from '../server/handler';
 import {localDatabase} from '../server/local-db';
 import {createPrivateUser} from '../server/security';
@@ -256,4 +256,87 @@ test('Banks can be reordered and a credit card can be added with its details',as
   await call('preferences/methods','POST',{name:'Wallet',kind:'cash',card:{limit:100,consumed:0,billingDay:null}},400);
   await call('preferences/methods','POST',{name:'Bad Card',kind:'card',card:{limit:0,consumed:0,billingDay:null}},400);
   await db.close();
+});
+test('AI drafts an entry from a note or photo without saving anything',async()=>{
+  const {draftEntry,toDraft}=await import('../server/ai');
+  const db=await localDatabase();
+  let sent:{url:string;body:any;key:string|null}|null=null;
+  let reply:unknown={kind:'debit',amount_rupees:450,date:null,merchant:'swiggy',category:'food',payment_method:'UPI',bank:'HDFC',to_bank:null,note:'Dinner'};
+  let status=200;
+  const fakeFetch=(async(url:string,init:RequestInit)=>{
+    sent={url,body:JSON.parse(init.body as string),key:new Headers(init.headers).get('x-goog-api-key')};
+    return new Response(JSON.stringify(status===200?{candidates:[{content:{parts:[{text:JSON.stringify(reply)}]}}]}:{error:{}}),{status});
+  }) as unknown as typeof fetch;
+  const send=handler(db,{ai:{key:'test-key',fetch:fakeFetch}});
+  const credentials={username:'ai-tester@example.test',password:'local-test-only-password'};
+  await db.transaction(tx=>createPrivateUser(tx,credentials.username,credentials.password));
+  const login=await (await send(new Request('http://localhost/v1/auth/sign-in',{method:'POST',body:JSON.stringify(credentials)}))).json();
+  const call=async(path:string,method='GET',data?:object)=>{
+    const response=await send(new Request('http://localhost/v1/'+path,{method,body:data?JSON.stringify(data):undefined,headers:{Authorization:'Bearer '+login.access}}));
+    return {status:response.status,body:await response.json()};
+  };
+  await call('accounts','POST',{name:'HDFC Savings',opening:100000,opened:today()});
+  const ledger:Ledger=(await call('ledger')).body;
+  const food=ledger.categories.find(x=>x.name==='Food')!, upi=ledger.methods.find(x=>x.name==='UPI')!;
+
+  const draft=await call('ai/draft','POST',{text:'450 swiggy upi'});
+  assert.equal(draft.status,200);
+  assert.deepEqual({...draft.body},{kind:'debit',amount:45000,date:null,merchant:'swiggy',categoryId:food.id,methodId:upi.id,accountId:ledger.accounts[0].id,destinationId:null,note:'Dinner'});
+  assert.equal(sent!.key,'test-key');
+  assert.match(sent!.url,/gemini-flash-latest:generateContent$/);
+  assert.match(sent!.body.contents[0].parts[0].text,/User note: 450 swiggy upi/);
+  assert.equal((await call('ledger')).body.entries.length,ledger.entries.length); // nothing was saved
+
+  // A photo is passed along as inline data; a large one is accepted up to the limit.
+  const photo='A'.repeat(300_000);
+  assert.equal((await call('ai/draft','POST',{image:{data:photo,mimeType:'image/jpeg'}})).status,200);
+  assert.equal(sent!.body.contents[0].parts[1].inline_data.data.length,300_000);
+  assert.equal((await call('ai/draft','POST',{image:{data:photo,mimeType:'application/pdf'}})).status,400);
+  assert.equal((await call('ai/draft','POST',{})).status,400);
+
+  // Invalid values from Gemini are dropped instead of guessed.
+  const loose=toDraft({kind:'credit',amount_rupees:-5,date:'2999-01-01',merchant:'  Big   Corp ',category:'Unknown',payment_method:'UPI',bank:'Nope'},ledger,'2026-12-11');
+  assert.deepEqual([loose.amount,loose.date,loose.merchant,loose.categoryId,loose.methodId,loose.accountId],[null,null,'Big Corp',null,null,null]);
+
+  // Clear errors when Gemini fails or the key is missing.
+  status=429; assert.equal((await call('ai/draft','POST',{text:'450'})).status,429);
+  status=404; const missing=await call('ai/draft','POST',{text:'450'});
+  assert.equal(missing.status,502); assert.match(missing.body.error,/GEMINI_MODEL/);
+  const noKey=await draftEntry({},ledger,{text:'450'}).catch(error=>error);
+  assert.equal(noKey.status,503);
+  await db.close();
+});
+test('AI drafts become ready-to-save entries, or ask for what is missing',()=>{
+  const ledger:Ledger={defaultId:'hdfc',entries:[],
+    accounts:[{id:'hdfc',name:'HDFC Savings',suffix:'',opening:0,opened:'2026-01-01',archived:false,version:1},{id:'icici',name:'ICICI',suffix:'',opening:0,opened:'2026-01-01',archived:false,version:1}],
+    categories:[{id:'food',name:'Food',kind:'debit',color:'#fff',archived:false},{id:'salary',name:'Salary',kind:'credit',color:'#fff',archived:false}],
+    methods:[{id:'upi',name:'UPI',kind:'bank',archived:false},{id:'cc',name:'HDFC CC',kind:'card',archived:false}]};
+  const base={kind:'debit' as const,amount:45000,date:null,merchant:'Swiggy',categoryId:'food',methodId:'cc',accountId:null,destinationId:null,note:'Chicken and naan'};
+  // "450rs paid for swiggy using hdfc cc for chicken and naan": a credit card spend needs no bank.
+  assert.deepEqual(entryFromDraft(base,ledger,'2026-12-11'),{input:{kind:'debit',amount:45000,date:'2026-12-11',accountId:null,destinationId:null,
+    categoryId:'food',methodId:'cc',merchant:'Swiggy',note:'Chicken and naan',refundId:null}});
+  // UPI comes from a bank: the default bank is used when none was named.
+  assert.equal((entryFromDraft({...base,methodId:'upi'},ledger) as {input:EntryInput}).input.accountId,'hdfc');
+  // Salary lands in the default bank with the income category.
+  const salary=entryFromDraft({...base,kind:'credit',categoryId:null,methodId:null},ledger) as {input:EntryInput};
+  assert.deepEqual([salary.input.accountId,salary.input.categoryId,salary.input.methodId],['hdfc','salary',null]);
+  // Missing pieces are reported instead of guessed.
+  assert.deepEqual(entryFromDraft({...base,amount:null},ledger),{missing:'the amount'});
+  assert.deepEqual(entryFromDraft({...base,kind:'transfer',accountId:'hdfc',destinationId:null},ledger),{missing:'the receiving bank'});
+  assert.equal((entryFromDraft({...base,kind:'transfer',accountId:'hdfc',destinationId:'icici'},ledger) as {input:EntryInput}).input.destinationId,'icici');
+  // A future date from the AI falls back to today.
+  assert.equal((entryFromDraft({...base,date:'2999-01-01'},ledger,'2026-12-11') as {input:EntryInput}).input.date,'2026-12-11');
+});
+test('AI can log a credit card bill payment',()=>{
+  const ledger:Ledger={defaultId:'hdfc',entries:[],
+    accounts:[{id:'hdfc',name:'HDFC Savings',suffix:'',opening:0,opened:'2026-01-01',archived:false,version:1}],
+    categories:[{id:'food',name:'Food',kind:'debit',color:'#fff',archived:false}],
+    methods:[{id:'upi',name:'UPI',kind:'bank',archived:false},{id:'cc',name:'HDFC CC',kind:'card',archived:false}]};
+  const bill={kind:'settlement' as const,amount:1500000,date:null,merchant:'HDFC',categoryId:'food',methodId:null,accountId:null,destinationId:null,note:''};
+  // With one credit card it is picked automatically; the default bank pays; no category or merchant.
+  assert.deepEqual(entryFromDraft(bill,ledger,'2026-12-11'),{input:{kind:'settlement',amount:1500000,date:'2026-12-11',accountId:'hdfc',destinationId:null,
+    categoryId:null,methodId:'cc',merchant:'',note:'',refundId:null}});
+  // With two cards and none named, Jateen is asked which card.
+  const two={...ledger,methods:[...ledger.methods,{id:'one',name:'OneCard',kind:'card' as const,archived:false}]};
+  assert.deepEqual(entryFromDraft(bill,two),{missing:'which credit card was paid'});
 });

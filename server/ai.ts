@@ -1,0 +1,117 @@
+import {isCreditCardMethod,maxPaise,today,validDate,type Kind,type Ledger} from '../shared/ledger';
+import {check} from './records';
+
+/**
+ * Turns a short note ("450 swiggy upi") or a photo of a bill / UPI screenshot into a draft entry
+ * using Gemini. The draft is only returned to the app to pre-fill the Add screen; nothing is saved
+ * here. Names from Gemini are matched back to Jateen's own categories, methods and banks.
+ */
+export type AiConfig={key?:string;model?:string;fetch?:typeof fetch};
+export type Draft={kind:Kind;amount:number|null;date:string|null;merchant:string;
+  categoryId:string|null;methodId:string|null;accountId:string|null;destinationId:string|null;note:string};
+
+// "gemini-flash-latest" always points at Google's current Flash model; set GEMINI_MODEL to pin another.
+export const defaultModel='gemini-flash-latest';
+const imageTypes=['image/jpeg','image/png','image/webp','image/heic','image/heif'];
+const maxImageChars=5_500_000; // base64 characters (~4 MB image)
+
+const schema={
+  type:'OBJECT',
+  properties:{
+    kind:{type:'STRING',enum:['debit','credit','transfer','refund','settlement']},
+    amount_rupees:{type:'NUMBER',nullable:true},
+    date:{type:'STRING',nullable:true,description:'YYYY-MM-DD'},
+    merchant:{type:'STRING'},
+    category:{type:'STRING',nullable:true},
+    payment_method:{type:'STRING',nullable:true},
+    bank:{type:'STRING',nullable:true},
+    to_bank:{type:'STRING',nullable:true},
+    note:{type:'STRING'},
+  },
+  required:['kind','amount_rupees','merchant','note'],
+};
+
+export function prompt(ledger:Ledger,now=today()) {
+  const active=<T extends {archived:boolean}>(rows:T[])=>rows.filter(row=>!row.archived);
+  const spending=active(ledger.categories).filter(x=>x.kind==='debit').map(x=>x.name);
+  const income=active(ledger.categories).filter(x=>x.kind==='credit').map(x=>x.name);
+  const methods=active(ledger.methods).map(x=>`${x.name} (${x.kind==='card'?(isCreditCardMethod(x)?'credit card':'debit card'):x.kind})`);
+  const banks=active(ledger.accounts).map(x=>x.name);
+  return `You fill in one entry for an Indian personal expense ledger (amounts in Indian rupees).
+Today is ${now} (Asia/Kolkata). Read the user's note and/or the attached bill, receipt or UPI payment screenshot.
+
+Choose:
+- kind: "debit" for money spent or paid, "credit" for money received (salary, refund to bank counts as "refund" only when it reverses an earlier purchase), "transfer" for moving money between the user's own banks, "refund" for a merchant refund, "settlement" for paying a credit card bill from a bank (e.g. "paid hdfc cc bill 15000 from hdfc savings").
+- amount_rupees: the total paid or received as a number (e.g. "1.2k" = 1200, "₹1,499.50" = 1499.5). For bills use the final total after tax and discounts. null if you cannot tell.
+- date: YYYY-MM-DD only if a date is written or clearly implied ("yesterday"); otherwise null. Never in the future.
+- merchant: the shop, app or person, short and properly capitalised (e.g. "Swiggy", "HP Petrol Pump", "Rahul"). Empty if unknown.
+- category: exactly one of these spending categories ${JSON.stringify(spending)} for debits/refunds, or one of these income categories ${JSON.stringify(income)} for credits; null if none fits.
+- payment_method: exactly one of ${JSON.stringify(active(ledger.methods).map(x=>x.name))} (details: ${methods.join(', ')}); UPI apps like GPay, PhonePe and Paytm mean the UPI method; null if unclear.
+- bank: exactly one of ${JSON.stringify(banks)} if the bank is mentioned or shown (match by bank name or last digits); null otherwise. For transfers and credit card bill payments this is the bank money leaves.
+- For "settlement", payment_method is the credit card whose bill is being paid, category is null and merchant is empty.
+- to_bank: for transfers only, the receiving bank from the same list; otherwise null.
+- note: what was bought or why, in a few words with the first letter capitalised (e.g. "Chicken and naan", "Electricity bill for November"), or a UPI reference from a screenshot; empty if nothing useful. Don't repeat the merchant, amount or payment method here.
+Never invent details that are not in the note or image. "rs", "rupees", "/-" and "₹" all mean rupees; "cc" means credit card; "dc" means debit card.
+
+Example: "450rs paid for swiggy using hdfc cc for chicken and naan" → kind "debit", amount_rupees 450, merchant "Swiggy", category "Food" (if it exists), payment_method the HDFC credit card, bank null, note "Chicken and naan".`;
+}
+
+const match=(value:unknown,options:{id:string;name:string}[])=>{
+  if(typeof value!=='string'||!value.trim())return null;
+  const wanted=value.trim().toLowerCase();
+  return (options.find(x=>x.name.toLowerCase()===wanted)??options.find(x=>x.name.toLowerCase().includes(wanted)||wanted.includes(x.name.toLowerCase())))?.id??null;
+};
+
+/** Checks Gemini's JSON and maps it onto the ledger. Anything unknown or invalid becomes empty, never guessed. */
+export function toDraft(raw:Record<string,unknown>,ledger:Ledger,now=today()):Draft {
+  const kind=(['debit','credit','transfer','refund','settlement'] as const).find(k=>k===raw.kind)??'debit';
+  const rupees=typeof raw.amount_rupees==='number'&&Number.isFinite(raw.amount_rupees)?raw.amount_rupees:null;
+  const paise=rupees===null?null:Math.round(rupees*100);
+  const amount=paise!==null&&paise>0&&paise<=maxPaise?paise:null;
+  const date=typeof raw.date==='string'&&validDate(raw.date)&&raw.date<=now?raw.date:null;
+  const active=<T extends {archived:boolean}>(rows:T[])=>rows.filter(row=>!row.archived);
+  const categories=active(ledger.categories).filter(x=>x.kind===(kind==='credit'?'credit':'debit'));
+  const banks=active(ledger.accounts);
+  const accountId=match(raw.bank,banks);
+  const destinationId=kind==='transfer'?match(raw.to_bank,banks.filter(x=>x.id!==accountId)):null;
+  const clean=(value:unknown,max:number)=>typeof value==='string'?value.replace(/\s+/g,' ').trim().slice(0,max):'';
+  const noCategory=kind==='transfer'||kind==='settlement';
+  return {kind,amount,date,merchant:noCategory?'':clean(raw.merchant,100),
+    categoryId:noCategory?null:match(raw.category,categories),
+    methodId:kind==='debit'||kind==='refund'?match(raw.payment_method,active(ledger.methods))
+      :kind==='settlement'?match(raw.payment_method,active(ledger.methods).filter(isCreditCardMethod)):null,
+    accountId,destinationId,note:clean(raw.note,200)};
+}
+
+export async function draftEntry(config:AiConfig,ledger:Ledger,body:Record<string,unknown>):Promise<Draft> {
+  check(config.key,'AI isn’t set up yet. Add GEMINI_API_KEY in Netlify and redeploy.',503);
+  const note=typeof body.text==='string'?body.text.trim().slice(0,500):'';
+  const image=body.image as {data?:unknown;mimeType?:unknown}|undefined;
+  const hasImage=!!image&&typeof image==='object';
+  check(note||hasImage,'Type a few words or choose a photo.');
+  const parts:Record<string,unknown>[]=[{text:prompt(ledger)+(note?`\n\nUser note: ${note}`:'\n\nNo note; use the image.')}];
+  if(hasImage){
+    check(typeof image.data==='string'&&/^[A-Za-z0-9+/=]+$/.test(image.data.slice(0,200))&&image.data.length<=maxImageChars,'Choose a smaller photo.',413);
+    check(typeof image.mimeType==='string'&&imageTypes.includes(image.mimeType),'Use a JPEG, PNG or HEIC photo.');
+    parts.push({inline_data:{mime_type:image.mimeType,data:image.data}});
+  }
+  const model=config.model?.trim()||defaultModel;
+  const response=await (config.fetch??fetch)(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
+    method:'POST',
+    headers:{'Content-Type':'application/json','x-goog-api-key':config.key},
+    body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{temperature:0.1,responseMimeType:'application/json',responseSchema:schema}}),
+  });
+  if(!response.ok){
+    const status=response.status;
+    check(status!==429,'Gemini is busy or the free limit was reached. Try again in a minute.',429);
+    check(status!==400&&status!==403,'Gemini rejected the request. Check GEMINI_API_KEY in Netlify.',502);
+    check(status!==404,`Gemini model "${model}" was not found. Set GEMINI_MODEL in Netlify to a current model.`,502);
+    check(false,'Gemini is unavailable right now. Try again.',502);
+  }
+  const result=await response.json() as {candidates?:{content?:{parts?:{text?:string}[]}}[]};
+  const text=result.candidates?.[0]?.content?.parts?.map(part=>part.text??'').join('')??'';
+  let parsed:Record<string,unknown>;
+  try{parsed=JSON.parse(text);}catch{parsed={};}
+  check(parsed&&typeof parsed==='object'&&Object.keys(parsed).length,'Gemini couldn’t read that. Try a clearer photo or add a few words.',422);
+  return toDraft(parsed,ledger);
+}

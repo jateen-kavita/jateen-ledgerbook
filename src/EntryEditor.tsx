@@ -2,17 +2,18 @@ import React,{useEffect,useRef,useState} from 'react';
 import {Animated,Platform,Pressable,ScrollView,Text,TextInput,View,type TextStyle} from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
-import {CalendarDays,CreditCard,Delete,RotateCcw,X} from 'lucide-react-native';
+import {CalendarDays,CreditCard,Delete,RotateCcw,Sparkles,X} from 'lucide-react-native';
 import {dateLabel,groupAmountInput,inr,isBankPaymentMethod,isCreditCardMethod,kinds,parsePaise,today,validDate,type Entry,type EntryInput,type Kind,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
-import {Button,Chip,DateField,FadeIn,FullScreen,IconButton,Label,Notice,PaymentMethodRow,Segments,T,categoryIcon,dark,font,s,useReducedMotion,useTheme} from './ui';
+import {Button,Chip,DateField,FadeIn,FullScreen,IconButton,Label,Notice,PaymentMethodRow,Segments,T,categoryIcon,dark,font,s,useReducedMotion,useTheme,useToast} from './ui';
 import {SlideToSave} from './SlideToSave';
+import type {AiDraft} from './AiFill';
 
 const keys=['1','2','3','4','5','6','7','8','9','.','0','⌫'];
 export function keypadFeedback(){
   if(Platform.OS!=='web')void Haptics.selectionAsync().catch(()=>{});
 }
-export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,onSaved,onStale}:{ledger:Ledger;client:LedgerClient;entry?:Entry;initial?:Kind;source?:string;onClose:()=>void;onSaved:(row:Entry,updated:boolean)=>void;onStale:(id:string)=>void}) {
+export function EntryEditor({ledger,client,entry,initial='debit',source,draft,onClose,onSaved,onStale}:{ledger:Ledger;client:LedgerClient;entry?:Entry;initial?:Kind;source?:string;draft?:AiDraft;onClose:()=>void;onSaved:(row:Entry,updated:boolean)=>void;onStale:(id:string)=>void}) {
   const c=useTheme();
   const methodDefault=ledger.methods.find(m=>!m.archived)?.id??'';
   const defaultBank=source??ledger.defaultId??ledger.accounts.find(a=>!a.archived)?.id??'';
@@ -26,6 +27,8 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
   const [bank,setBank]=useState(entry?entry.accountId??'':defaultBank);
   const [destination,setDestination]=useState(entry?.destinationId??'');
   const [merchant,setMerchant]=useState(entry?.merchant??'');
+  const [note,setNote]=useState(entry?.note??'');
+  const toast=useToast();
   const [refund,setRefund]=useState(entry?.refundId??'');
   const [error,setError]=useState('');
   const [saving,setSaving]=useState(false);
@@ -56,6 +59,25 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
     setKind(type);setCategory(defaultCategory(type));setRefund('');setError('');
     if(type!=='refund')setBank(current=>current||defaultBank);
   };
+  /** Fills the form from a Gemini draft. Only what Gemini could read is changed; the rest stays as it was. */
+  function applyDraft(draft:AiDraft) {
+    if(editLocked)return;
+    const next=draft.kind;
+    setKind(next);setRefund('');setError('');
+    if(draft.amount)setValue(String(draft.amount/100));
+    if(draft.date)setDate(draft.date);
+    setMerchant(draft.merchant);
+    setCategory(draft.categoryId??defaultCategory(next));
+    if(draft.methodId){if(next==='settlement')setRepayCard(draft.methodId);else setMethod(draft.methodId);}
+    if(draft.accountId)setBank(draft.accountId);
+    else if(next!=='refund')setBank(current=>current||defaultBank);
+    setDestination(draft.destinationId??'');
+    if(draft.note)setNote(draft.note);
+    toast(draft.amount?'Filled by AI. Check it, then slide to save.':'AI couldn’t find the amount. Enter it, then save.',draft.amount?{}:{tone:'error'});
+  }
+  // Opened from the AI screen: fill the form once with the prepared draft.
+  const drafted=useRef(false);
+  useEffect(()=>{if(draft&&!entry&&!drafted.current){drafted.current=true;applyDraft(draft);}},[]);
   function chooseMethod(id:string) {
     if(editLocked)return;
     setMethod(id);
@@ -83,7 +105,7 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
       const input:EntryInput={kind,amount,date,methodId,
         categoryId:kind==='transfer'||kind==='settlement'?null:linked?.categoryId??(category||null),
         accountId:bankShown?bank||null:null,destinationId:kind==='transfer'?destination:null,
-        merchant,note:entry?.note??'',refundId:kind==='refund'?refund||null:null};
+        merchant,note,refundId:kind==='refund'?refund||null:null};
       pending.current={input,requestId:Crypto.randomUUID()};
     }
     sending.current=true;setSaving(true);setError('');
@@ -143,6 +165,10 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
       <TextInput accessibilityLabel="Merchant or subcategory" value={merchant} editable={!editLocked} onChangeText={setMerchant} maxLength={100}
         placeholder="Merchant or subcategory" placeholderTextColor={c.muted} style={{width:'84%',maxWidth:290,minHeight:38,textAlign:'center',paddingHorizontal:12,borderRadius:20,
         borderWidth:1,borderColor:c.border,backgroundColor:c.surface,color:c.text,fontFamily:font.regular,fontSize:13}}/>
+      {!!draft&&!entry&&<View style={[s.row,{gap:5,paddingHorizontal:10,paddingVertical:4,borderRadius:14,backgroundColor:c.netFlow+'1F',borderWidth:1,borderColor:c.netFlow+'55'}]}>
+        <Sparkles size={12} color={c.netFlow}/><T size={11} weight="medium" tone="netFlow">Prepared by AI · please review</T>
+      </View>}
+      {!!note&&!entry&&<T size={11} tone="muted" lines={2} style={{textAlign:'center',maxWidth:300}}>Note: {note}</T>}
       {!!merchant&&!!merchants.length&&<View style={[s.wrap,{justifyContent:'center'}]}>{merchants.map(name=><Chip key={name} label={name} onPress={()=>{if(!editLocked)setMerchant(name);}}/>)}</View>}
     </View>
     <FadeIn key={selectableKind} offset={14} duration={260} style={{gap:7}}>

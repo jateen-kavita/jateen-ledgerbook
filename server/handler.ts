@@ -1,14 +1,15 @@
 import {randomUUID,randomBytes} from 'node:crypto';
 import {accountBalance,cardActivity,colors,filterEntries,isCreditCardMethod,maxPaise,summarize,transactionRows,validDate,today,type EntryInput,type Filters} from '../shared/ledger';
 import type {Database,Query} from './db';
+import {draftEntry,type AiConfig} from './ai';
 import {digest,session,throttle,verifyPassword,hashPassword,createPrivateUser} from './security';
 import {check,csv,entryInput,hasAccountOrdering,id,loadLedger,receipt,RequestError,text,writeAccount,writeEntry} from './records';
 
 const headers={'Cache-Control':'no-store'};
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers});
-const bodyFor=async(req:Request)=>{
+const bodyFor=async(req:Request,limit=16000)=>{
   const raw=await req.text();
-  check(raw.length<=16000,'Request too large.',413);
+  check(raw.length<=limit,'Request too large.',413);
   try {
     const body=JSON.parse(raw);
     check(body && typeof body==='object' && !Array.isArray(body),'Invalid request body.');
@@ -28,7 +29,7 @@ function queryFilters(url:URL):Filters {
     (!values.start||!values.end||values.start<=values.end),'Choose a valid date range.');
   return values;
 }
-export function handler(db:Database,{demo=false}:{demo?:boolean}={}) {
+export function handler(db:Database,{demo=false,ai={}}:{demo?:boolean;ai?:AiConfig}={}) {
   return async(req:Request):Promise<Response>=>{
     const url=new URL(req.url);
     const path=url.searchParams.get('p') ?? url.pathname.replace(/^\/v1\/?/,'');
@@ -36,7 +37,7 @@ export function handler(db:Database,{demo=false}:{demo?:boolean}={}) {
     const method=req.method;
     try {
       if(resource==='health' && method==='GET') {await db.query('SELECT 1');return json({status:'ok',demo});}
-      const body=method==='GET'?{}:await bodyFor(req);
+      const body=method==='GET'?{}:await bodyFor(req,resource==='ai'?6_000_000:16000); // photos for AI need more room
       if(resource==='auth' && method==='POST') {
         if(action==='demo' && demo) {
           check(!await throttle(db,'demo-ip:'+requestIp(req),35),'Too many preview sessions. Try again in 15 minutes.',429);
@@ -104,6 +105,11 @@ export function handler(db:Database,{demo=false}:{demo?:boolean}={}) {
           for(const code of codes) await tx.query('INSERT INTO recovery_codes(owner,hash) VALUES($1,$2)',[owner,digest(code)]);
           return {codes};
         }));
+      }
+      if(resource==='ai' && action==='draft' && method==='POST') {
+        // Up to 60 AI drafts per 15 minutes per account keeps the Gemini key from being overused.
+        check(!await throttle(db,'ai:'+owner,60),'Too many AI requests. Try again in a few minutes.',429);
+        return json(await draftEntry(ai,await loadLedger(db,owner),body));
       }
       if(method==='GET') {
         if(resource==='entries' && action){id(action);return json(await receipt(db,owner,action));}

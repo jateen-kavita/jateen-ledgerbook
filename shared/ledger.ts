@@ -159,3 +159,38 @@ export function monthSummary(ledger:Ledger, end = today()) {
     biggest: biggest ?? null,
   };
 }
+
+export type EntryDraft={kind:Kind;amount:number|null;date:string|null;merchant:string;
+  categoryId:string|null;methodId:string|null;accountId:string|null;destinationId:string|null;note:string};
+/**
+ * Turns an AI draft into an entry ready to save, filling gaps the same way the Add screen does
+ * (today's date, default bank, first payment method, first category). Returns what is missing
+ * instead when it can't be saved safely, so the app can ask Jateen to finish it.
+ */
+export function entryFromDraft(draft:EntryDraft,ledger:Ledger,now=today()):{input:EntryInput}|{missing:string} {
+  if(!draft.amount||draft.amount<=0||draft.amount>maxPaise)return {missing:'the amount'};
+  const kind=draft.kind;
+  const methods=ledger.methods.filter(x=>!x.archived);
+  const banks=ledger.accounts.filter(x=>!x.archived);
+  const cards=methods.filter(isCreditCardMethod);
+  const method=kind==='transfer'?undefined
+    :kind==='settlement'?cards.find(x=>x.id===draft.methodId)??(cards.length===1?cards[0]:undefined)
+    :methods.find(x=>x.id===draft.methodId)??(kind==='credit'?undefined:methods[0]);
+  if(kind==='settlement'&&!method)return {missing:'which credit card was paid'};
+  if((kind==='debit'||kind==='refund')&&!method)return {missing:'a payment method'};
+  const bankDebit=kind==='debit'&&isBankPaymentMethod(method);
+  const needsBank=kind==='transfer'||kind==='credit'||kind==='settlement'||bankDebit;
+  const defaultBank=banks.find(x=>x.id===ledger.defaultId)??banks[0];
+  const chosen=banks.find(x=>x.id===draft.accountId);
+  const account=kind==='debit'&&!bankDebit?undefined:chosen??(needsBank?defaultBank:undefined);
+  if(needsBank&&!account)return {missing:'a bank'};
+  const destination=kind==='transfer'?banks.find(x=>x.id===draft.destinationId&&x.id!==account?.id):undefined;
+  if(kind==='transfer'&&!destination)return {missing:'the receiving bank'};
+  const categories=ledger.categories.filter(x=>!x.archived&&x.kind===(kind==='credit'?'credit':'debit'));
+  const noCategory=kind==='transfer'||kind==='settlement';
+  const category=noCategory?undefined:categories.find(x=>x.id===draft.categoryId)??categories[0];
+  if(!noCategory&&!category)return {missing:'a category'};
+  const date=draft.date&&validDate(draft.date)&&draft.date<=now?draft.date:now;
+  return {input:{kind,amount:draft.amount,date,accountId:account?.id??null,destinationId:destination?.id??null,
+    categoryId:category?.id??null,methodId:method?.id??null,merchant:noCategory?'':draft.merchant.slice(0,100),note:draft.note.slice(0,500),refundId:null}};
+}

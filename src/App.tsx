@@ -6,14 +6,16 @@ import {useLocalSearchParams,useRouter} from 'expo-router';
 import {GlassView,isGlassEffectAPIAvailable,isLiquidGlassAvailable} from 'expo-glass-effect';
 import {BlurView} from 'expo-blur';
 import {LinearGradient} from 'expo-linear-gradient';
-import {BookOpen,CalendarDays,House,Landmark,Plus,ReceiptText,RefreshCw,Settings as SettingsIcon,ShieldCheck} from 'lucide-react-native';
-import {dateLabel,today,type Entry,type Filters,type Kind} from '../shared/ledger';
+import {BookOpen,CalendarDays,House,Landmark,Plus,ReceiptText,RefreshCw,Settings as SettingsIcon,ShieldCheck,Sparkles} from 'lucide-react-native';
+import {dateLabel,entryFromDraft,today,type Entry,type Filters,type Kind} from '../shared/ledger';
+import * as Crypto from 'expo-crypto';
 import {Auth} from './Auth';
 import {Dashboard} from './Dashboard';
 import {EntryEditor} from './EntryEditor';
 import {Accounts,Transactions} from './LedgerScreens';
 import {exportCsv,Receipt,Saved} from './Receipt';
 import {Settings} from './Settings';
+import {AiScreen,type AiDraft} from './AiFill';
 import {useLedgerSession} from './session';
 import {DeleteProvider,usePendingDeletes} from './pendingDeletes';
 import {errorText} from './client';
@@ -22,11 +24,12 @@ import {Busy,Button,EdgeBack,IconButton,LedgerCovered,Notice,PageHeading,T,FadeI
 const tabs=[
   {key:'home',label:'Home',icon:House},
   {key:'accounts',label:'Accounts',icon:Landmark},
+  {key:'ai',label:'AI',icon:Sparkles},
   {key:'transactions',label:'Transactions',icon:ReceiptText},
   {key:'settings',label:'Settings',icon:SettingsIcon},
 ] as const;
 type Tab=typeof tabs[number]['key'];
-type Overlay={type:'entry';entry?:Entry;initial?:Kind;source?:string}|{type:'receipt';id:string;actions?:boolean;confirmDelete?:boolean;start?:'notes'}|{type:'saved';entry:Entry}|null;
+type Overlay={type:'entry';entry?:Entry;initial?:Kind;source?:string;draft?:AiDraft}|{type:'receipt';id:string;actions?:boolean;confirmDelete?:boolean;start?:'notes'}|{type:'saved';entry:Entry}|null;
 
 function Brand(){
   const c=useTheme();
@@ -66,7 +69,25 @@ function TabIcon({icon:Icon,active}:{icon:typeof House;active:boolean}){
     <Icon size={18} color={active?c.accent:c.muted}/>
   </Animated.View>;
 }
-function BottomBar({active,go,add,disabled}:{active:Tab;go:(tab:Tab)=>void;add:()=>void;disabled:boolean}){
+/** Small "BETA" tag on the AI tab; it pulses gently until AI has been opened once. */
+function BetaBadge({fresh}:{fresh:boolean}){
+  const reduced=useReducedMotion();
+  const [pulse]=useState(()=>new Animated.Value(0));
+  useEffect(()=>{
+    if(reduced||!fresh){pulse.setValue(0);return;}
+    const loop=Animated.loop(Animated.sequence([
+      Animated.timing(pulse,{toValue:1,duration:700,useNativeDriver:Platform.OS!=='web'}),
+      Animated.timing(pulse,{toValue:0,duration:700,useNativeDriver:Platform.OS!=='web'}),
+    ]));
+    loop.start();
+    return ()=>loop.stop();
+  },[reduced,fresh]);
+  return <Animated.View pointerEvents="none" style={{position:'absolute',top:-9,left:10,paddingHorizontal:4,paddingVertical:1,borderRadius:6,backgroundColor:dark.netFlow,
+    transform:[{scale:pulse.interpolate({inputRange:[0,1],outputRange:[1,1.12]})}]}}>
+    <T size={7} weight="bold" tone="ink" style={{letterSpacing:.4}}>BETA</T>
+  </Animated.View>;
+}
+function BottomBar({active,go,add,disabled,fresh=false}:{active:Tab;go:(tab:Tab)=>void;add:()=>void;disabled:boolean;fresh?:boolean}){
   const c=useTheme();
   const inset=useSafeAreaInsets();
   const glass=Platform.OS==='ios'&&isGlassEffectAPIAvailable()&&isLiquidGlassAvailable();
@@ -100,14 +121,15 @@ function BottomBar({active,go,add,disabled}:{active:Tab;go:(tab:Tab)=>void;add:(
         </Pressable>}
         <Pressable accessibilityRole="tab" accessibilityState={{selected:active===key}} onPress={()=>go(key)}
           onLayout={event=>{const {x,width}=event.nativeEvent.layout;setLayouts(current=>({...current,[key]:{x,width}}));}}
-          style={{flex:key==='transactions'?1.33:1,minHeight:45,borderRadius:12,alignItems:'center',justifyContent:'center',gap:3,backgroundColor:active===key&&!target?c.copper+'22':'transparent'}}>
-          <TabIcon icon={Icon} active={active===key}/><T size={9} weight="medium" tone={active===key?'accent':'muted'}>{label}</T>
+          style={{flex:key==='transactions'?1.3:1,minHeight:45,borderRadius:12,alignItems:'center',justifyContent:'center',gap:3,backgroundColor:active===key&&!target?c.copper+'22':'transparent'}}>
+          <View><TabIcon icon={Icon} active={active===key}/>{key==='ai'&&<BetaBadge fresh={fresh}/>}</View>
+          <T size={9} weight="medium" tone={active===key?'accent':'muted'} lines={1}>{label}</T>
         </Pressable>
       </React.Fragment>)}
     </View>
   </View>;
 }
-const headlines:Record<Tab,string>={home:'Home',accounts:'Accounts',transactions:'Transactions',settings:'Settings'};
+const headlines:Record<Tab,string>={home:'Home',accounts:'Accounts',ai:'Log with AI',transactions:'Transactions',settings:'Settings'};
 export default function Root(){
   return <ToastProvider><App/></ToastProvider>;
 }
@@ -140,6 +162,7 @@ function App(){
     return ()=>sub.remove();
   },[session.stage,session.settings.relock]);
   const go=(next:Tab)=>{
+    if(next==='ai'&&!session.settings.aiSeen)void session.updateSettings({aiSeen:true}).catch(()=>{});
     if(next===tab)return;
     history.current.push(tab);
     setExportError('');router.setParams({tab:next});
@@ -157,6 +180,26 @@ function App(){
   const openEntry=(id:string,actions=false)=>setOverlay({type:'receipt',id,actions});
   const home=()=>{setOverlay(null);go('home');};
   const doExport=async(filters:Filters)=>{await exportCsv(session.client,filters);};
+  /** Saves an AI draft straight away and shows the confirmation; opens the Add screen only if something is missing. */
+  async function logDraft(draft:AiDraft) {
+    const current=session.ledger;
+    if(!current)return;
+    const result=entryFromDraft(draft,current);
+    if('missing' in result){
+      setOverlay({type:'entry',draft,initial:draft.kind});
+      toast(`AI couldn’t find ${result.missing}. Add it, then slide to save.`,{tone:'error',duration:4000});
+      return;
+    }
+    try{
+      const entry=await session.client.call<Entry>('entries','POST',{...result.input,requestId:Crypto.randomUUID()});
+      void session.reload();
+      setOverlay({type:'saved',entry});
+      toast('Logged by AI');
+    }catch(error){
+      setOverlay({type:'entry',draft,initial:draft.kind});
+      toast(errorText(error),{tone:'error',duration:4500});
+    }
+  }
   const swipeAction=(id:string,action:'notes'|'edit')=>{
     if(action==='edit'){const entry=session.ledger?.entries.find(row=>row.id===id);if(entry)setOverlay({type:'entry',entry});}
     else setOverlay({type:'receipt',id,start:'notes'});
@@ -201,20 +244,21 @@ function App(){
               {actual==='transactions'&&<Transactions ledger={ledger} client={session.client} openEntry={openEntry} onActions={id=>openEntry(id,true)} add={add}
                 onSwipeAction={swipeAction}
                 onExport={filters=>{setExportError('');void doExport(filters).catch(error=>setExportError(errorText(error)));}}/>}
+              {actual==='ai'&&<AiScreen client={session.client} onDraft={logDraft}/>}
               {actual==='settings'&&<Settings session={session} ledger={ledger} onExport={doExport}/>}
             </>}
             </FadeIn>
           </ScrollView>
-          {!wide&&(!first||actual!=='accounts')&&<BottomBar active={actual} go={go} add={add} disabled={!ledger||!!session.loadError}/>}
+          {!wide&&(!first||actual!=='accounts')&&<BottomBar active={actual} go={go} add={add} disabled={!ledger||!!session.loadError} fresh={!session.settings.aiSeen}/>}
           <ScreenHostModal>{ledger&&overlay?<>
-          {overlay.type==='entry'&&<EntryEditor ledger={ledger} client={session.client} entry={overlay.entry} initial={overlay.initial} source={overlay.source}
+          {overlay.type==='entry'&&<EntryEditor ledger={ledger} client={session.client} entry={overlay.entry} initial={overlay.initial} source={overlay.source} draft={overlay.draft}
             onClose={()=>overlay.entry?openEntry(overlay.entry.id):setOverlay(null)}
             onSaved={(entry,updated)=>{void session.reload();toast(updated?'Transaction updated':'Transaction logged successfully');setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
             onStale={id=>{void session.reload();openEntry(id);}}/>}
           {overlay.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} client={session.client} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}
             onEdit={entry=>setOverlay({type:'entry',entry})} onNotes={()=>setOverlay({type:'receipt',id:overlay.entry.id,start:'notes'})}/>}
           {overlay.type==='receipt'&&<Receipt key={overlay.id+(overlay.start??'')} id={overlay.id} actions={overlay.actions} confirmDelete={overlay.confirmDelete} start={overlay.start} client={session.client} ledger={ledger}
-            navigation={!wide?<BottomBar active={actual} go={next=>{setOverlay(null);go(next);}} add={add} disabled={!!session.loadError}/>:undefined}
+            navigation={!wide?<BottomBar active={actual} go={next=>{setOverlay(null);go(next);}} add={add} disabled={!!session.loadError} fresh={!session.settings.aiSeen}/>:undefined}
             onClose={()=>setOverlay(null)} onEdit={entry=>setOverlay({type:'entry',entry})} onNoteSaved={()=>void session.reload()}
             onDelete={()=>setOverlay(null)}/>}
           </>:null}</ScreenHostModal>

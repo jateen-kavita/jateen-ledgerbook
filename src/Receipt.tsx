@@ -242,14 +242,14 @@ function ShareCards({onPick}:{onPick:(key:'share'|'download')=>void}) {
     </PressScale>)}
   </View>;
 }
-function ManageButtons({hasNote,onNotes,onEdit,onDelete}:{hasNote:boolean;onNotes:()=>void;onEdit:()=>void;onDelete:()=>void}) {
+function ManageButtons({hasNote,onNotes,onEdit,onDelete}:{hasNote:boolean;onNotes:()=>void;onEdit?:()=>void;onDelete?:()=>void}) {
   const c=useTheme();
   return <View style={{flexDirection:'row',gap:8}}>
     {([
       {key:'notes',label:hasNote?'Edit notes':'Add notes',icon:StickyNote,color:c.netFlow,press:onNotes},
       {key:'edit',label:'Edit',icon:Edit3,color:editColor(c),press:onEdit},
       {key:'delete',label:'Delete',icon:Trash2,color:c.coral,press:onDelete},
-    ] as const).map(action=><PressScale key={action.key} accessibilityRole="button" onPress={action.press}
+    ] as const).filter(action=>action.press).map(action=><PressScale key={action.key} accessibilityRole="button" onPress={action.press}
       style={({pressed})=>[s.row,{flex:1,minWidth:0,gap:6,minHeight:44,paddingHorizontal:8,justifyContent:'center',borderRadius:11,borderWidth:1,
         borderColor:action.color+'70',backgroundColor:action.color+(pressed?'38':'20')}]}>
       <action.icon size={16} color={action.color} strokeWidth={2}/>
@@ -271,7 +271,6 @@ function SuccessPop({children}:{children:React.ReactNode}) {
 }
 export function Saved({row,ledger,client,onHome,onReceipt,onEdit,onNotes}:{row:Entry;ledger:Ledger;client:LedgerClient;onHome:()=>void;onReceipt:()=>void;
   onEdit:(entry:Entry)=>void;onNotes:()=>void}){
-  const remove=useDeleteWithUndo();
   const c=useTheme();
   const [time,setTime]=useState(10);
   const [paused,setPaused]=useState(false);
@@ -292,7 +291,8 @@ export function Saved({row,ledger,client,onHome,onReceipt,onEdit,onNotes}:{row:E
     <SuccessPop><ReceiptArtwork row={row} title="All logged, Jateen!"/></SuccessPop>
     <FadeIn delay={160} style={{gap:8}}><ReceiptDetails row={row} ledger={ledger} privateFields/></FadeIn>
     <FadeIn delay={260}><ShareCards onPick={act}/></FadeIn>
-    <FadeIn delay={320}><ManageButtons hasNote={!!row.note} onNotes={()=>{setPaused(true);onNotes();}} onEdit={()=>{setPaused(true);onEdit(row);}} onDelete={()=>{remove(row);onHome();}}/></FadeIn>
+    {/* The confirmation keeps to Share, Download and notes; changes are made from the receipt or the list. */}
+    <FadeIn delay={320}><ManageButtons hasNote={!!row.note} onNotes={()=>{setPaused(true);onNotes();}}/></FadeIn>
     {quick&&<QuickReceiptAction key={quick} entry={row} ledger={ledger} client={client} action={quick} onDone={()=>setQuick(null)}/>}
     <View style={{gap:9,paddingTop:7,marginTop:'auto'}}>
       {!paused&&<View style={[s.row,{justifyContent:'center'}]}>
