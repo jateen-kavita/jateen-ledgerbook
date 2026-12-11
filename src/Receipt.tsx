@@ -7,7 +7,7 @@ import {captureRef} from 'react-native-view-shot';
 import {ArrowLeft,BadgeCheck,CalendarDays,CreditCard,Download,Edit3,House,Landmark,ReceiptText,Share2,StickyNote,Tags,Trash2} from 'lucide-react-native';
 import {dateLabel,entryKindLabel,inr,isCreditCardMethod,signedAmount,type Entry,type Filters,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
-import {Busy,Button,Card,FullScreen,IconButton,IconTile,Label,Notice,Sheet,T,categoryIcon,editColor,font,paymentColor,s,useTheme} from './ui';
+import {Busy,Button,Card,FullScreen,IconButton,IconTile,Label,Notice,Sheet,T,categoryIcon,editColor,font,paymentColor,s,useTheme,useToast} from './ui';
 
 const banner=require('../assets/receipt-banner.png');
 const seal=require('../assets/rupee.png');
@@ -77,6 +77,7 @@ const deletePrompt=(entry:Entry,ledger:Ledger)=>entry.kind==='settlement'&&ledge
 export function QuickReceiptAction({entry,ledger,client,action,onDone,onDeleted}:{entry:Entry;ledger:Ledger;client:LedgerClient;action:'share'|'download'|'delete';onDone:()=>void;onDeleted:()=>void}) {
   const c=useTheme();
   const view=useRef<React.ComponentRef<typeof View>>(null);
+  const toast=useToast();
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const started=useRef(false);
@@ -87,7 +88,7 @@ export function QuickReceiptAction({entry,ledger,client,action,onDone,onDeleted}
     started.current=true;
     const timer=setTimeout(()=>{
       void shareReceiptImage(entry,ledger,action==='download',view)
-        .then(()=>done.current())
+        .then(()=>{toast(action==='download'?'Receipt downloaded':'Receipt shared');done.current();})
         .catch(error=>{if(error instanceof Error&&error.name==='AbortError')done.current();else setError(errorText(error));});
     },Platform.OS==='web'?0:450);
     return ()=>clearTimeout(timer);
@@ -95,7 +96,7 @@ export function QuickReceiptAction({entry,ledger,client,action,onDone,onDeleted}
   async function remove() {
     if(busy)return;
     setBusy(true);setError('');
-    try{await client.call('entries/'+entry.id,'DELETE',{version:entry.version});onDeleted();onDone();}
+    try{await client.call('entries/'+entry.id,'DELETE',{version:entry.version});toast('Transaction deleted');onDeleted();onDone();}
     catch(error){
       setError((error as {status?:number}).status===409?'This entry changed. Refresh and review the latest version before deleting.':errorText(error));
     }finally{setBusy(false);}
@@ -307,7 +308,8 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
   // Share/Download act straight away (no preview step).
-  const [quick,setQuick]=useState<'share'|'download'|null>(null);
+  const [quick,setQuick]=useState<'share'|'download'|'delete'|null>(null);
+  const toast=useToast();
   const [deleting,setDeleting]=useState(false);
   const [confirm,setConfirm]=useState(confirmDelete);
   const [generation,reload]=useState(0);
@@ -333,7 +335,7 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
     noteRequest.current=true;setSavingNote(true);setNoteError('');
     try{
       const saved=await client.call<Entry>('entry-notes/'+entry.id,'PATCH',{note:noteDraft,version:entry.version});
-      setEntry(saved);setNoteDraft(null);onNoteSaved();if(start==='notes')onClose();
+      setEntry(saved);setNoteDraft(null);onNoteSaved();toast('Notes updated');if(start==='notes')onClose();
     }catch(error){
       if(error instanceof ApiError&&error.status===409)setNoteStale(true);
       setNoteError(errorText(error));
@@ -343,7 +345,7 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
     if(!entry||deleting)return;
     setDeleting(true);setError('');
     try {
-      await client.call('entries/'+entry.id,'DELETE',{version:entry.version});onDelete();
+      await client.call('entries/'+entry.id,'DELETE',{version:entry.version});toast('Transaction deleted');onDelete();
     } catch(error){
       setError(errorText(error));setConfirm(false);
       if((error as {status?:number}).status===409){reload(generation+1);setError('This entry changed. Review the latest version before deleting.');}
@@ -376,7 +378,7 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
       <Button kind="danger" disabled={deleting} onPress={()=>void remove()}>{deleting?'Deleting…':'Delete transaction'}</Button>
       <Button disabled={deleting} onPress={()=>setConfirm(false)}>Cancel</Button>
     </View>
-  </View>:<ManageButtons hasNote={!!entry.note} onNotes={()=>{setNoteError('');setNoteDraft(entry.note);}} onEdit={()=>onEdit(entry)} onDelete={()=>setConfirm(true)}/>);
+  </View>:<ManageButtons hasNote={!!entry.note} onNotes={()=>{setNoteError('');setNoteDraft(entry.note);}} onEdit={()=>onEdit(entry)} onDelete={()=>setQuick('delete')}/>);
   return <FullScreen onClose={onClose}
     header={!entry?<View style={s.row}><IconButton label="Back" icon={ArrowLeft} onPress={onClose}/>
       <T weight="display" size={21}>Transaction Receipt</T></View>:undefined}
@@ -390,6 +392,6 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
       {!confirm&&<ShareCards onPick={setQuick}/>}
       {!actions&&management}
     </>}
-    {entry&&quick&&<QuickReceiptAction key={quick} entry={entry} ledger={ledger} client={client} action={quick} onDone={()=>setQuick(null)} onDeleted={()=>{}}/>}
+    {entry&&quick&&<QuickReceiptAction key={quick} entry={entry} ledger={ledger} client={client} action={quick} onDone={()=>setQuick(null)} onDeleted={onDelete}/>}
   </FullScreen>;
 }

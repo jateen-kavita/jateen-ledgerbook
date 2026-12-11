@@ -4,8 +4,7 @@ import {ArrowLeftRight,CalendarDays,ChevronDown,CreditCard,Download,Eye,EyeOff,I
 import {accountBalance,cardActivity,dayTotals,cardConsumed,dateLabel,inr,isCreditCardMethod,kinds,parsePaise,today,transactionRowKey,transactionRows,validDate,type Account,type Filters,type Kind,type Ledger,type Method,type TransactionRow} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {CashFlow,EntryRow} from './Dashboard';
-import {SwipeRow,type SwipeAction} from './SwipeActions';
-import {QuickReceiptAction} from './Receipt';
+import {useSwipeRows} from './SwipeActions';
 import {Button,Card,Chip,DateField,Empty,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,font,paymentColor,s,useMedium,useTheme} from './ui';
 
 export function Transactions({ledger,client,openEntry,onActions,add,onExport,onSwipeAction,onDeleted}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;onActions:(id:string)=>void;add:()=>void;onExport:(filters:Filters)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void;onDeleted:()=>void}) {
@@ -15,10 +14,7 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
   const [panel,setPanel]=useState<'date'|'accountId'|'categoryId'|'kind'|null>(null);
   const [error,setError]=useState('');
   const [limit,setLimit]=useState(50);
-  const [swiped,setSwiped]=useState<string|null>(null);
-  const [quick,setQuick]=useState<{id:string;action:'share'|'download'|'delete'}|null>(null);
-  const quickEntry=quick?ledger.entries.find(row=>row.id===quick.id):undefined;
-  const swipeAction=(id:string,action:SwipeAction)=>action==='notes'||action==='edit'?onSwipeAction(id,action):setQuick({id,action});
+  const swipe=useSwipeRows({ledger,client,onSwipeAction,onDeleted});
   const matches=transactionRows(ledger,filters);
   const groups=new Map<string,typeof matches>();
   for(const row of matches.slice(0,limit)) groups.set(row.date,[...(groups.get(row.date)??[]),row]);
@@ -58,19 +54,14 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
     </View>
     {[...groups].map(([date,rows])=><View key={date} style={{gap:8}}>
       <DayHeader date={date} rows={daily.get(date)??rows}/>
-      <Card style={{overflow:'hidden'}}>{rows.map((row,i)=>{const key=transactionRowKey(row);
-        return <SwipeRow key={key} open={swiped===key} onOpen={()=>setSwiped(key)} onClose={()=>setSwiped(current=>current===key?null:current)}
-          hasNote={!!row.note} onAction={action=>swipeAction(row.id,action)}>
-          <EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
-            onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>
-        </SwipeRow>;})}</Card>
+      <Card style={{overflow:'hidden'}}>{rows.map((row,i)=>swipe.wrap(row,<EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
+        onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>))}</Card>
     </View>)}
     {matches.length>limit&&<Button onPress={()=>setLimit(limit+50)}>Load more transactions</Button>}
     {!matches.length&&<Card><Empty icon={ReceiptText} title={ledger.entries.length?'No matching transactions':'No transactions yet'}
       detail={ledger.entries.length?'Try a different search or remove a filter.':'Add a debit, credit, or transfer to begin.'}
       action={<Button onPress={ledger.entries.length?()=>setFilters({}):add}>{ledger.entries.length?'Clear search and filters':'Add a transaction'}</Button>}/></Card>}
-    {quick&&quickEntry&&<QuickReceiptAction key={quick.id+quick.action} entry={quickEntry} ledger={ledger} client={client} action={quick.action}
-      onDone={()=>setQuick(null)} onDeleted={onDeleted}/>}
+    {swipe.popup}
     {panel&&<Sheet title={choices.find(choice=>choice.field===panel)?.label??'Date range'} onClose={()=>setPanel(null)}>
       {panel==='date'&&<View style={s.wrap}><DateField label="From date" optional value={draft.start??''} onChange={start=>setDraft({...draft,start})}/><DateField label="Through date" optional value={draft.end??''} onChange={end=>setDraft({...draft,end})}/></View>}
       {choices.filter(choice=>choice.field===panel).map(({field,items})=><View key={field} style={s.wrap}>

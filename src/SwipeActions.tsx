@@ -3,6 +3,9 @@ import {AccessibilityInfo,Animated,Easing,PanResponder,Platform,Pressable,View,t
 import * as Haptics from 'expo-haptics';
 import {Download,Edit3,Share2,StickyNote,Trash2} from 'lucide-react-native';
 import {T,editColor,useTheme} from './ui';
+import {QuickReceiptAction} from './Receipt';
+import type {LedgerClient} from './client';
+import {transactionRowKey,type Ledger,type TransactionRow} from '../shared/ledger';
 
 export type SwipeAction='share'|'download'|'notes'|'edit'|'delete';
 const order:SwipeAction[]=['share','download','notes','edit','delete'];
@@ -115,4 +118,21 @@ export function SwipeRow({children,open,onOpen,onClose,onAction,hasNote,disabled
       }}>{children}</View>
     </Animated.View>
   </View>;
+}
+
+/** Swipe state for a list of transaction rows: one open row at a time, plus in-place Share/Download/Delete. */
+export function useSwipeRows({ledger,client,onSwipeAction,onDeleted}:{ledger:Ledger;client:LedgerClient;onSwipeAction:(id:string,action:'notes'|'edit')=>void;onDeleted:()=>void}) {
+  const [swiped,setSwiped]=useState<string|null>(null);
+  const [quick,setQuick]=useState<{id:string;action:'share'|'download'|'delete'}|null>(null);
+  const quickEntry=quick?ledger.entries.find(row=>row.id===quick.id):undefined;
+  const wrap=(row:TransactionRow,children:React.ReactNode)=>{
+    const key=transactionRowKey(row);
+    return <SwipeRow key={key} open={swiped===key} onOpen={()=>setSwiped(key)} onClose={()=>setSwiped(current=>current===key?null:current)}
+      hasNote={!!row.note} onAction={action=>action==='notes'||action==='edit'?onSwipeAction(row.id,action):setQuick({id:row.id,action})}>
+      {children}
+    </SwipeRow>;
+  };
+  const popup=quick&&quickEntry?<QuickReceiptAction key={quick.id+quick.action} entry={quickEntry} ledger={ledger} client={client} action={quick.action}
+    onDone={()=>setQuick(null)} onDeleted={onDeleted}/>:null;
+  return {wrap,popup};
 }

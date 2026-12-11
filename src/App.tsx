@@ -16,7 +16,7 @@ import {exportCsv,Receipt,Saved} from './Receipt';
 import {Settings} from './Settings';
 import {useLedgerSession} from './session';
 import {errorText} from './client';
-import {Busy,Button,EdgeBack,IconButton,LedgerCovered,Notice,PageHeading,T,Theme,dark,light,s,useTheme,useWide} from './ui';
+import {Busy,Button,EdgeBack,IconButton,LedgerCovered,Notice,PageHeading,T,Theme,ToastProvider,ToastView,dark,light,s,useTheme,useToast,useWide} from './ui';
 
 const tabs=[
   {key:'home',label:'Home',icon:House},
@@ -77,8 +77,12 @@ function BottomBar({active,go,add,disabled}:{active:Tab;go:(tab:Tab)=>void;add:(
   </View>;
 }
 const headlines:Record<Tab,string>={home:'Home',accounts:'Accounts',transactions:'Transactions',settings:'Settings'};
-export default function App(){
+export default function Root(){
+  return <ToastProvider><App/></ToastProvider>;
+}
+function App(){
   const session=useLedgerSession();
+  const toast=useToast();
   const system=useColorScheme();
   const c=session.settings.theme==='light'||session.settings.theme==='system'&&system==='light'?light:dark;
   const router=useRouter();
@@ -122,6 +126,10 @@ export default function App(){
   const openEntry=(id:string,actions=false)=>setOverlay({type:'receipt',id,actions});
   const home=()=>{setOverlay(null);go('home');};
   const doExport=async(filters:Filters)=>{await exportCsv(session.client,filters);};
+  const swipeAction=(id:string,action:'notes'|'edit')=>{
+    if(action==='edit'){const entry=session.ledger?.entries.find(row=>row.id===id);if(entry)setOverlay({type:'entry',entry});}
+    else setOverlay({type:'receipt',id,start:'notes'});
+  };
   const ledger=session.ledger;
   return <Theme.Provider value={c}><LedgerCovered.Provider value={session.covered}><StatusBar style={c===dark?'light':'dark'}/>
     <SafeAreaView edges={['top','left','right']} style={{flex:1,backgroundColor:c.bg}}>
@@ -152,15 +160,12 @@ export default function App(){
             </View>:(actual!=='accounts'||!ledger||!!session.loadError)&&<PageHeading title={headlines[actual]} action={session.isDemo?<T size={10} tone="teal" weight="medium">Sample data</T>:undefined}/>}
             {exportError&&<Notice>{exportError}</Notice>}
             {session.loadError?<Notice onRetry={()=>void refresh()}>{session.loadError}</Notice>:!ledger?<Busy/>:<>
-              {actual==='home'&&<Dashboard ledger={ledger} openEntry={openEntry} editEntry={entry=>setOverlay({type:'entry',entry})}
-                deleteEntry={id=>setOverlay({type:'receipt',id,actions:true,confirmDelete:true})} viewAll={()=>go('transactions')} add={add}/>}
+              {actual==='home'&&<Dashboard ledger={ledger} client={session.client} openEntry={openEntry} onActions={id=>openEntry(id,true)}
+                onSwipeAction={swipeAction} onDeleted={()=>void session.reload()} viewAll={()=>go('transactions')} add={add}/>}
               {actual==='accounts'&&<Accounts ledger={ledger} client={session.client} masked={session.settings.mask} refresh={session.reload} first={first} showHeading={!wide}
                 transfer={source=>setOverlay({type:'entry',initial:'transfer',source})}/>}
               {actual==='transactions'&&<Transactions ledger={ledger} client={session.client} onDeleted={()=>void session.reload()} openEntry={openEntry} onActions={id=>openEntry(id,true)} add={add}
-                onSwipeAction={(id,action)=>{
-                  if(action==='edit'){const entry=ledger.entries.find(row=>row.id===id);if(entry)setOverlay({type:'entry',entry});}
-                  else setOverlay({type:'receipt',id,start:'notes'});
-                }}
+                onSwipeAction={swipeAction}
                 onExport={filters=>{setExportError('');void doExport(filters).catch(error=>setExportError(errorText(error)));}}/>}
               {actual==='settings'&&<Settings session={session} ledger={ledger} onExport={doExport}/>}
             </>}
@@ -168,7 +173,7 @@ export default function App(){
           {!wide&&(!first||actual!=='accounts')&&<BottomBar active={actual} go={go} add={add} disabled={!ledger||!!session.loadError}/>}
           {ledger&&overlay?.type==='entry'&&<EntryEditor ledger={ledger} client={session.client} entry={overlay.entry} initial={overlay.initial} source={overlay.source}
             onClose={()=>overlay.entry?openEntry(overlay.entry.id):setOverlay(null)}
-            onSaved={(entry,updated)=>{void session.reload();setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
+            onSaved={(entry,updated)=>{void session.reload();if(updated)toast('Transaction updated');setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
             onStale={id=>{void session.reload();openEntry(id);}}/>}
           {ledger&&overlay?.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} client={session.client} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}
             onEdit={entry=>setOverlay({type:'entry',entry})} onNotes={()=>setOverlay({type:'receipt',id:overlay.entry.id,start:'notes'})} onDeleted={()=>void session.reload()}/>}
@@ -179,6 +184,7 @@ export default function App(){
           <EdgeBack onBack={goBack} enabled={!wide&&!overlay&&!session.covered&&(tab!=='home'||history.current.length>0)}/>
         </View>
       </View>}
+      <ToastView bottom={wide?28:118}/>
       {session.covered&&<View style={[StyleSheet.absoluteFill,{backgroundColor:c.bg,alignItems:'center',justifyContent:'center',gap:12}]}>
         <ShieldCheck size={34} color={c.accent}/><T weight="display" size={22}>Ledgerbook</T>
       </View>}

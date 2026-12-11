@@ -4,7 +4,7 @@ import {ActivityIndicator,KeyboardAvoidingView,Modal,PanResponder,Platform,Press
 import DateTimePicker from '@react-native-community/datetimepicker';
 import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {LinearGradient} from 'expo-linear-gradient';
-import {ArrowDownLeft,ArrowUpRight,ArrowLeftRight,CalendarDays,ChevronRight,CircleDollarSign,CreditCard,Fuel,HeartPulse,Plane,ShieldCheck,ShoppingBag,ShoppingBasket,Utensils,X,Zap} from 'lucide-react-native';
+import {ArrowDownLeft,ArrowUpRight,ArrowLeftRight,CalendarDays,CheckCircle2,ChevronRight,CircleDollarSign,CreditCard,Fuel,HeartPulse,Plane,ShieldCheck,ShoppingBag,ShoppingBasket,Utensils,X,Zap} from 'lucide-react-native';
 import {dateLabel,isDebitCardName,today,validDate,type Entry,type Method} from '../shared/ledger';
 
 export const dark={bg:'#111315',side:'#151719',surface:'#191C20',raised:'#21252B',border:'#2B3037',edge:'#373B43',
@@ -12,6 +12,35 @@ export const dark={bg:'#111315',side:'#151719',surface:'#191C20',raised:'#21252B
 export const light={bg:'#F5F3F0',side:'#F0EDE8',surface:'#FFFEFC',raised:'#F1EFED',border:'#E2DCD5',edge:'#CFC7BE',
   text:'#211C18',muted:'#615B55',dim:'#6C655E',accent:'#8F4224',copper:'#DF9473',teal:'#006E69',coral:'#9D352D',netFlow:'#61429F',ink:'#25140D'};
 export const Theme=createContext(dark);
+// Short confirmation messages ("Transaction deleted") shown for 3 seconds.
+type ToastMessage={id:number;text:string};
+const ToastContext=createContext<{toast:ToastMessage|null;show:(text:string)=>void}>({toast:null,show:()=>{}});
+export const useToast=()=>useContext(ToastContext).show;
+export function ToastProvider({children}:{children:React.ReactNode}) {
+  const [toast,setToast]=useState<ToastMessage|null>(null);
+  const timer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const [value]=useState(()=>({show:(text:string)=>{}}));
+  value.show=(text:string)=>{
+    if(timer.current)clearTimeout(timer.current);
+    const id=Date.now();
+    setToast({id,text});
+    timer.current=setTimeout(()=>setToast(current=>current?.id===id?null:current),3000);
+  };
+  useEffect(()=>()=>{if(timer.current)clearTimeout(timer.current);},[]);
+  return <ToastContext.Provider value={{toast,show:value.show}}>{children}</ToastContext.Provider>;
+}
+/** Renders the current toast. Placed on the main screen and inside full-screen views so it shows above them. */
+export function ToastView({bottom=118}:{bottom?:number}) {
+  const {toast}=useContext(ToastContext);
+  const c=useContext(Theme);
+  if(!toast)return null;
+  return <View pointerEvents="none" style={{position:'absolute',left:16,right:16,bottom,alignItems:'center',zIndex:50}}>
+    <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={[s.row,{gap:8,maxWidth:460,paddingHorizontal:14,paddingVertical:10,borderRadius:22,
+      borderWidth:1,borderColor:c.teal+'66',backgroundColor:c===dark?'#1C2A2A':'#E3F3F1',shadowColor:'#000',shadowOpacity:.3,shadowRadius:12,shadowOffset:{width:0,height:4},elevation:6}]}>
+      <CheckCircle2 size={17} color={c.teal}/><T size={13} weight="medium" style={{flexShrink:1}}>{toast.text}</T>
+    </View>
+  </View>;
+}
 export const LedgerCovered=createContext(false);
 export const useTheme=()=>useContext(Theme);
 export const useWide=()=>useWindowDimensions().width>=960;
@@ -161,6 +190,7 @@ export function FullScreen({children,onClose,header,footer,scrollEnabled=true,av
         <ScrollView scrollEnabled={scrollEnabled} keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingTop:8,paddingBottom:inset.bottom+(footer?75:16),gap:8}}>{children}</ScrollView>
         {footer}
         <EdgeBack onBack={onClose} enabled={!covered&&scrollEnabled}/>
+        <ToastView bottom={inset.bottom+(footer?96:24)}/>
       </KeyboardAvoidingView>
       {covered&&<View style={[StyleSheet.absoluteFill,{backgroundColor:c.bg,alignItems:'center',justifyContent:'center',gap:12}]}>
         <ShieldCheck size={34} color={c.accent}/><T weight="display" size={22}>Ledgerbook</T>

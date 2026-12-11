@@ -1,8 +1,10 @@
 import React,{useState} from 'react';
 import {Pressable,View} from 'react-native';
-import {ArrowLeft,ArrowRight,CalendarDays,ChevronDown,ChevronUp,Pencil,ReceiptText,Trash2} from 'lucide-react-native';
+import {ArrowLeft,ArrowRight,CalendarDays,ChevronDown,ChevronUp,ReceiptText} from 'lucide-react-native';
 import Svg,{Circle,Path} from 'react-native-svg';
 import {dateLabel,entryKindLabel,filterEntries,inr,periods,rangeFor,signedAmount,summarize,today,transactionRowKey,transactionRows,validDate,type Entry,type Ledger,type Period,type TransactionRow} from '../shared/ledger';
+import {useSwipeRows} from './SwipeActions';
+import type {LedgerClient} from './client';
 import {Button,Card,Chip,DateField,Empty,FullScreen,IconButton,IconTile,Label,Notice,PaymentTag,Sheet,T,entryIcon,s,useMedium,useTheme} from './ui';
 
 const amountTone=(entry:Entry)=>entry.kind==='credit'||entry.kind==='refund'?'teal':entry.kind==='transfer'?'muted':'coral';
@@ -126,7 +128,7 @@ function SpendingChart({categories,ledger,open}:{categories:CategoryTotals;ledge
     </View>:<Empty title="No spending to chart" detail="Categories with positive net spending in this period will appear here."/>}
   </Card>;
 }
-export function Dashboard({ledger,openEntry,editEntry,deleteEntry,viewAll,add}:{ledger:Ledger;openEntry:(id:string)=>void;editEntry:(entry:Entry)=>void;deleteEntry:(id:string)=>void;viewAll:()=>void;add:()=>void}) {
+export function Dashboard({ledger,client,openEntry,onActions,onSwipeAction,onDeleted,viewAll,add}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;onActions:(id:string)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void;onDeleted:()=>void;viewAll:()=>void;add:()=>void}) {
   const c=useTheme();
   const wide=useMedium();
   const [period,setPeriod]=useState<Period>('This Month');
@@ -136,7 +138,7 @@ export function Dashboard({ledger,openEntry,editEntry,deleteEntry,viewAll,add}:{
   const [dates,setDates]=useState(custom);
   const [dateError,setDateError]=useState('');
   const [categoryId,setCategoryId]=useState('');
-  const [entryActions,setEntryActions]=useState('');
+  const swipe=useSwipeRows({ledger,client,onSwipeAction,onDeleted});
   const range=period==='Custom'?custom:rangeFor(period);
   const label=`${dateLabel(range.start)} – ${dateLabel(range.end,true)}`;
   const entries=filterEntries(ledger,range);
@@ -149,22 +151,13 @@ export function Dashboard({ledger,openEntry,editEntry,deleteEntry,viewAll,add}:{
       <T size={16} weight="bold">Recent transactions</T>
       <Button onPress={viewAll} icon={ArrowRight} kind="ghost" style={{minHeight:34,paddingVertical:4,paddingHorizontal:3}}>View all</Button>
     </View>
-    <Card style={{overflow:'hidden'}}>{recent.map((entry,i)=>{
-      const key=transactionRowKey(entry);
-      const expanded=entryActions===key;
-      return <View key={key} style={{borderBottomWidth:i===recent.length-1?0:1,borderBottomColor:c.border,backgroundColor:expanded?c.raised:undefined}}>
-        <EntryRow entry={entry} ledger={ledger} onPress={()=>{setEntryActions('');openEntry(entry.id);}}
-          onLongPress={()=>setEntryActions(expanded?'':key)} last/>
-        {expanded&&<View style={[s.wrap,{justifyContent:'flex-end',paddingHorizontal:11,paddingBottom:9}]}>
-          <Button icon={Pencil} onPress={()=>{setEntryActions('');const saved=ledger.entries.find(row=>row.id===entry.id);if(saved)editEntry(saved);}}>Edit</Button>
-          <Button icon={Trash2} kind="danger" onPress={()=>{setEntryActions('');deleteEntry(entry.id);}}>Delete</Button>
-        </View>}
-      </View>;
-    })}
+    <Card style={{overflow:'hidden'}}>{recent.map((entry,i)=>swipe.wrap(entry,<EntryRow entry={entry} ledger={ledger} last={i===recent.length-1}
+      onPress={()=>openEntry(entry.id)} onLongPress={()=>onActions(entry.id)}/>))}
     {!recent.length&&<Empty icon={ReceiptText} title="No transactions yet" detail="Your first entry will appear here." action={<Button onPress={add}>Add a transaction</Button>}/>}</Card>
   </View>;
   const chart=<SpendingChart categories={categories} ledger={ledger} open={setCategoryId}/>;
   return <View style={{gap:16}}>
+    {swipe.popup}
     <View style={{gap:8}}>
         <View style={s.between}>
           <T size={16} weight="bold">Spending overview</T>
