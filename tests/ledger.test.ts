@@ -347,7 +347,7 @@ test('AI shows Google’s reason and retries once when Gemini is overloaded',asy
   let calls=0;
   const fake=(async()=>{const reply=replies[Math.min(calls++,replies.length-1)];return new Response(JSON.stringify(reply.body),{status:reply.status});}) as unknown as typeof fetch;
   const error=await draftEntry({key:'k',fetch:fake},ledger,{text:'450'}).catch(e=>e);
-  assert.equal(calls,3); // main model twice, then the fallback model
+  assert.equal(calls,3); // main model, the lighter model, then the main model once more
   assert.match(error.message,/503: The model is overloaded/);
   calls=0; replies.splice(0,2,{status:503,body:{error:{message:'busy'}}},{status:200,body:{candidates:[{content:{parts:[{text:'{"kind":"debit","amount_rupees":450,"merchant":"","note":""}'}]}}]} as any});
   const ok=await draftEntry({key:'k',fetch:fake},ledger,{text:'450'});
@@ -366,8 +366,8 @@ test('AI switches to the fallback model when the main one is overloaded',async()
   }) as unknown as typeof fetch;
   const draft=await draftEntry({key:'k',fetch:fake},ledger,{text:'450 swiggy'});
   assert.equal(draft.amount,45000);
-  assert.equal(urls.length,3);
-  assert.match(urls[2],/gemini-flash-lite-latest/);
+  assert.equal(urls.length,2); // busy main model, then straight to the lighter one
+  assert.match(urls[1],/gemini-flash-lite-latest/);
 });
 test('AI listens to a voice note and returns what it heard',async()=>{
   const {draftEntry}=await import('../server/ai');
@@ -382,4 +382,16 @@ test('AI listens to a voice note and returns what it heard',async()=>{
   assert.match(sent.contents[0].parts[0].text,/listen to the recording/);
   const bad=await draftEntry({key:'k',fetch:fake},ledger,{audio:{data:'AAAA',mimeType:'video/mp4'}}).catch(e=>e);
   assert.equal(bad.status,400);
+});
+test('AI gives up within its time budget when Gemini is slow',async()=>{
+  const {draftEntry}=await import('../server/ai');
+  const ledger:Ledger={accounts:[],categories:[],methods:[],entries:[],defaultId:null};
+  const slow=((_url:string,init:RequestInit)=>new Promise((_,fail)=>init.signal?.addEventListener('abort',()=>fail(Object.assign(new Error('timeout'),{name:'TimeoutError'}))))) as unknown as typeof fetch;
+  const started=Date.now();
+  const keepAlive=setInterval(()=>{},100); // the timeout timers alone don't keep the test runner waiting
+  const error=await draftEntry({key:'k',fetch:slow,budgetMs:1200},ledger,{text:'450'}).catch(e=>e);
+  clearInterval(keepAlive);
+  assert.ok(Date.now()-started<4000);
+  assert.equal(error.status,503);
+  assert.match(error.message,/took too long/);
 });

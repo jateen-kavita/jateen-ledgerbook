@@ -37,7 +37,8 @@ export class LedgerClient {
     const send=async()=>{
       try {
         return await fetch(origin+'/v1/'+path,{method,headers:{...(body?{'Content-Type':'application/json'}:{}),...(authorized&&this.access?{Authorization:'Bearer '+this.access}:{})},
-          body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(12000)});
+          // AI requests wait longer: Gemini can take a while, especially for photos and voice notes.
+          body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(path.startsWith('ai/')?45000:12000)});
       } catch {throw new ApiError('Couldn’t reach Ledgerbook. Check your connection and try again.');}
     };
     let res=await send();
