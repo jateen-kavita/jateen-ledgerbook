@@ -1,7 +1,7 @@
 {
   "id": "/",
   "name": "Jateen’s Ledgerbook",
-  "short_name": "Ledgerbook",
+  "short_name": "Ledger",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
