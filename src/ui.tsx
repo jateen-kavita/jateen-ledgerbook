@@ -239,7 +239,7 @@ export function EdgeBack({onBack,enabled=true}:{onBack:()=>void;enabled?:boolean
     {position:'absolute',left:0,top:0,bottom:0,width:14,zIndex:5},webStyle,
   ]}/>;
 }
-export function FullScreen({children,onClose,header,footer,scrollEnabled=true,avoidKeyboard=false}:{children:React.ReactNode;onClose:()=>void;header?:React.ReactNode;footer?:React.ReactNode;scrollEnabled?:boolean;avoidKeyboard?:boolean}) {
+export function FullScreen({children,onClose,header,footer,scrollEnabled=true,avoidKeyboard=false,enter='rise',toastBottom}:{children:React.ReactNode;onClose:()=>void;header?:React.ReactNode;footer?:React.ReactNode;scrollEnabled?:boolean;avoidKeyboard?:boolean;enter?:'rise'|'slideUp';toastBottom?:number}) {
   const c=useTheme();
   const covered=useContext(LedgerCovered);
   const inset=useSafeAreaInsets();
@@ -259,13 +259,13 @@ export function FullScreen({children,onClose,header,footer,scrollEnabled=true,av
   const viewportStyle=avoidKeyboard&&webViewport?{height:webViewport.height,marginTop:webViewport.top,flex:0}:undefined;
   return <Modal visible animationType="fade" onRequestClose={onClose}>
     <SafeAreaView edges={['top','left','right']} style={[{flex:1,backgroundColor:c.bg},viewportStyle]}>
-      <FadeIn offset={28} duration={320} style={{flex:1}}><KeyboardAvoidingView enabled={avoidKeyboard&&Platform.OS==='ios'} behavior={Platform.OS==='ios'?'padding':undefined}
+      <FadeIn offset={enter==='slideUp'?160:28} duration={enter==='slideUp'?420:320} style={{flex:1}}><KeyboardAvoidingView enabled={avoidKeyboard&&Platform.OS==='ios'} behavior={Platform.OS==='ios'?'padding':undefined}
         style={{flex:1}} accessibilityElementsHidden={covered} importantForAccessibility={covered?'no-hide-descendants':'auto'}>
         {header&&<View style={{width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingVertical:8}}>{header}</View>}
         <ScrollView scrollEnabled={scrollEnabled} keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:16,paddingTop:8,paddingBottom:inset.bottom+(footer?75:16),gap:8}}>{children}</ScrollView>
         {footer}
         <EdgeBack onBack={onClose} enabled={!covered&&scrollEnabled}/>
-        <ToastView bottom={inset.bottom+(footer?96:24)}/>
+        <ToastView bottom={inset.bottom+(toastBottom??(footer?96:24))}/>
       </KeyboardAvoidingView></FadeIn>
       {covered&&<View style={[StyleSheet.absoluteFill,{backgroundColor:c.bg,alignItems:'center',justifyContent:'center',gap:12}]}>
         <ShieldCheck size={34} color={c.accent}/><T weight="display" size={22}>Ledgerbook</T>

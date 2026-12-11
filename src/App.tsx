@@ -205,7 +205,7 @@ function App(){
           {!wide&&(!first||actual!=='accounts')&&<BottomBar active={actual} go={go} add={add} disabled={!ledger||!!session.loadError}/>}
           {ledger&&overlay?.type==='entry'&&<EntryEditor ledger={ledger} client={session.client} entry={overlay.entry} initial={overlay.initial} source={overlay.source}
             onClose={()=>overlay.entry?openEntry(overlay.entry.id):setOverlay(null)}
-            onSaved={(entry,updated)=>{void session.reload();if(updated)toast('Transaction updated');setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
+            onSaved={(entry,updated)=>{void session.reload();toast(updated?'Transaction updated':'Transaction logged successfully');setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
             onStale={id=>{void session.reload();openEntry(id);}}/>}
           {ledger&&overlay?.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} client={session.client} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}
             onEdit={entry=>setOverlay({type:'entry',entry})} onNotes={()=>setOverlay({type:'receipt',id:overlay.entry.id,start:'notes'})} onDeleted={()=>void session.reload()}/>}

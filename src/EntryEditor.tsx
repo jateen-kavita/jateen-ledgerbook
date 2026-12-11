@@ -110,10 +110,10 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
   const context=kind==='debit'||kind==='settlement'?selectedMethod?.name:kind==='credit'?selectedCategory?.name:undefined;
   const types=[{key:'debit',label:'Debit',color:dark.coral},{key:'credit',label:'Credit',color:dark.teal},{key:'transfer',label:'Transfer',color:dark.accent}] as const;
   const header=<View style={[s.row,{gap:6}]}>
-    <IconButton icon={X} label={entry?'Close edit transaction':'Close quick entry'} onPress={close}/>
+    <IconButton icon={CalendarDays} label={`Transaction date, ${dateLabel(date,true)}`} onPress={()=>{if(!editLocked)setShowDate(!showDate);}}/>
     <Segments items={types}
       value={selectableKind} onChange={setType} rounded/>
-    <IconButton icon={CalendarDays} label={`Transaction date, ${dateLabel(date,true)}`} onPress={()=>{if(!editLocked)setShowDate(!showDate);}}/>
+    <IconButton icon={X} label={entry?'Close edit transaction':'Close quick entry'} onPress={close}/>
   </View>;
   const displayAmount=groupAmountInput(value);
   const reduced=useReducedMotion();
@@ -126,7 +126,7 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
   const amountStyle:TextStyle={width:'100%',color:value?c.text:c.dim,fontFamily:font.display,
     fontVariant:['tabular-nums'],textAlign:'center',
     fontSize:Math.min(48,Math.floor(amountWidth/((Math.max(1,displayAmount.length)+1.5)*.72)))};
-  return <FullScreen onClose={close} header={header} scrollEnabled={!slideDragging}>
+  return <FullScreen onClose={close} header={header} scrollEnabled={!slideDragging} enter="slideUp">
     {showDate&&<DateField label="Transaction date" value={date} onChange={next=>{if(!editLocked)setDate(next);}} onDismiss={()=>setShowDate(false)}/>}
     <View style={{flexGrow:1,justifyContent:'space-evenly',gap:19,paddingVertical:12}}>
     <View style={{gap:7,alignItems:'center'}}>
