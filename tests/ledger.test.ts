@@ -340,3 +340,18 @@ test('AI can log a credit card bill payment',()=>{
   const two={...ledger,methods:[...ledger.methods,{id:'one',name:'OneCard',kind:'card' as const,archived:false}]};
   assert.deepEqual(entryFromDraft(bill,two),{missing:'which credit card was paid'});
 });
+test('AI shows Google’s reason and retries once when Gemini is overloaded',async()=>{
+  const {draftEntry}=await import('../server/ai');
+  const ledger:Ledger={accounts:[],categories:[],methods:[],entries:[],defaultId:null};
+  const replies=[{status:503,body:{error:{message:'The model is overloaded.'}}},{status:503,body:{error:{message:'The model is overloaded.'}}}];
+  let calls=0;
+  const fake=(async()=>{const reply=replies[Math.min(calls++,replies.length-1)];return new Response(JSON.stringify(reply.body),{status:reply.status});}) as unknown as typeof fetch;
+  const error=await draftEntry({key:'k',fetch:fake},ledger,{text:'450'}).catch(e=>e);
+  assert.equal(calls,2);
+  assert.match(error.message,/503: The model is overloaded/);
+  calls=0; replies.splice(0,2,{status:503,body:{error:{message:'busy'}}},{status:200,body:{candidates:[{content:{parts:[{text:'{"kind":"debit","amount_rupees":450,"merchant":"","note":""}'}]}}]} as any});
+  const ok=await draftEntry({key:'k',fetch:fake},ledger,{text:'450'});
+  assert.equal(ok.amount,45000);
+  const denied=await draftEntry({key:'k',fetch:(async()=>new Response(JSON.stringify({error:{message:'API key not valid.'}}),{status:400})) as unknown as typeof fetch},ledger,{text:'450'}).catch(e=>e);
+  assert.match(denied.message,/rejected.*API key not valid/);
+});

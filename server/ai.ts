@@ -96,17 +96,31 @@ export async function draftEntry(config:AiConfig,ledger:Ledger,body:Record<strin
     parts.push({inline_data:{mime_type:image.mimeType,data:image.data}});
   }
   const model=config.model?.trim()||defaultModel;
-  const response=await (config.fetch??fetch)(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
+  const call=()=>(config.fetch??fetch)(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
     method:'POST',
-    headers:{'Content-Type':'application/json','x-goog-api-key':config.key},
+    headers:{'Content-Type':'application/json','x-goog-api-key':config.key!},
     body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{temperature:0.1,responseMimeType:'application/json',responseSchema:schema}}),
   });
+  let response:Response;
+  try {
+    response=await call();
+    // Gemini is sometimes briefly overloaded (500/503): try once more before giving up.
+    if(response.status===500||response.status===503){await new Promise(done=>setTimeout(done,config.fetch?0:1200));response=await call();}
+  } catch(error) {
+    console.error('[ai] Could not reach Gemini:',(error as Error)?.message);
+    check(false,'Couldn’t reach Gemini. Check the internet connection and try again.',502);
+    throw error;
+  }
   if(!response.ok){
     const status=response.status;
-    check(status!==429,'Gemini is busy or the free limit was reached. Try again in a minute.',429);
-    check(status!==400&&status!==403,'Gemini rejected the request. Check GEMINI_API_KEY in Netlify.',502);
-    check(status!==404,`Gemini model "${model}" was not found. Set GEMINI_MODEL in Netlify to a current model.`,502);
-    check(false,'Gemini is unavailable right now. Try again.',502);
+    // Google's own explanation (never includes the key), shown in the app and logged for the server owner.
+    const reason=await response.json().then((body:{error?:{message?:string;status?:string}})=>body?.error?.message??body?.error?.status??'').catch(()=>'');
+    console.error(`[ai] Gemini answered ${status}: ${reason}`);
+    const detail=reason?` (${status}: ${reason.slice(0,180)})`:` (${status})`;
+    check(status!==429,'Gemini is busy or the free limit was reached. Try again in a minute.'+detail,429);
+    check(status!==404,`Gemini model "${model}" was not found. Set GEMINI_MODEL to a current model.`+detail,502);
+    check(status!==400&&status!==401&&status!==403,'Gemini rejected the request. Check the API key and that the Gemini API is enabled for its project.'+detail,502);
+    check(false,'Gemini is unavailable right now. Try again.'+detail,502);
   }
   const result=await response.json() as {candidates?:{content?:{parts?:{text?:string}[]}}[]};
   const text=result.candidates?.[0]?.content?.parts?.map(part=>part.text??'').join('')??'';
