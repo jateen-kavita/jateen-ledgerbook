@@ -194,8 +194,8 @@ function CalendarMonth({month,setMonth,picked,pick,daily,children}:{month:string
               backgroundColor:selected?c.accent:t.spent?c.coral+alpha:'transparent',
               borderWidth:1,borderColor:selected?c.accent:isToday?c.accent:'transparent',opacity:future?.45:1}}>
             <T size={13} weight={selected||isToday?'bold':'medium'} style={{color:selected?c.ink:c.text}}>{Number(date.slice(8))}</T>
-            {t.spent>0&&<T size={9.5} weight="bold" style={{color:selected?c.ink:c.coral}}>−{shortInr(t.spent)}</T>}
-            {t.received>0&&<T size={9.5} weight="bold" style={{color:selected?c.ink:c.teal}}>+{shortInr(t.received)}</T>}
+            {t.spent>0&&<T size={9.5} weight="bold" style={{color:selected?c.ink:c.coral}}>−₹{shortInr(t.spent)}</T>}
+            {t.received>0&&<T size={9.5} weight="bold" style={{color:selected?c.ink:c.teal}}>+₹{shortInr(t.received)}</T>}
           </Pressable>;})}
       </View>)}</FadeIn>
       <View style={[s.row,{gap:12,justifyContent:'center'}]}>
