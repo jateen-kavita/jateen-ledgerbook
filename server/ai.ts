@@ -6,13 +6,16 @@ import {check} from './records';
  * using Gemini. The draft is only returned to the app to pre-fill the Add screen; nothing is saved
  * here. Names from Gemini are matched back to Jateen's own categories, methods and banks.
  */
-export type AiConfig={key?:string;model?:string;fetch?:typeof fetch};
+export type AiConfig={key?:string;model?:string;fallbackModel?:string;fetch?:typeof fetch};
 export type Draft={kind:Kind;amount:number|null;date:string|null;merchant:string;
-  categoryId:string|null;methodId:string|null;accountId:string|null;destinationId:string|null;note:string};
+  categoryId:string|null;methodId:string|null;accountId:string|null;destinationId:string|null;note:string;heard?:string};
 
 // "gemini-flash-latest" always points at Google's current Flash model; set GEMINI_MODEL to pin another.
 export const defaultModel='gemini-flash-latest';
+// Used when the main model is overloaded; set GEMINI_FALLBACK_MODEL to change it.
+export const defaultFallback='gemini-flash-lite-latest';
 const imageTypes=['image/jpeg','image/png','image/webp','image/heic','image/heif'];
+const audioTypes=['audio/wav','audio/x-wav','audio/aac','audio/mp4','audio/m4a','audio/mpeg','audio/mp3','audio/ogg','audio/webm','audio/flac'];
 const maxImageChars=5_500_000; // base64 characters (~4 MB image)
 
 const schema={
@@ -27,6 +30,7 @@ const schema={
     bank:{type:'STRING',nullable:true},
     to_bank:{type:'STRING',nullable:true},
     note:{type:'STRING'},
+    heard:{type:'STRING',description:'For a voice recording: what the user said, written out. Empty otherwise.'},
   },
   required:['kind','amount_rupees','merchant','note'],
 };
@@ -38,7 +42,7 @@ export function prompt(ledger:Ledger,now=today()) {
   const methods=active(ledger.methods).map(x=>`${x.name} (${x.kind==='card'?(isCreditCardMethod(x)?'credit card':'debit card'):x.kind})`);
   const banks=active(ledger.accounts).map(x=>x.name);
   return `You fill in one entry for an Indian personal expense ledger (amounts in Indian rupees).
-Today is ${now} (Asia/Kolkata). Read the user's note and/or the attached bill, receipt or UPI payment screenshot.
+Today is ${now} (Asia/Kolkata). Read the user's note and/or the attached bill, receipt or UPI payment screenshot, or listen to the attached voice recording (the user speaking the note, possibly in English, Hindi or Hinglish; spoken numbers like "four fifty" mean 450 and "do hazaar" means 2000). For a recording, also put what was said in "heard".
 
 Choose:
 - kind: "debit" for money spent or paid, "credit" for money received (salary, refund to bank counts as "refund" only when it reverses an earlier purchase), "transfer" for moving money between the user's own banks, "refund" for a merchant refund, "settlement" for paying a credit card bill from a bank (e.g. "paid hdfc cc bill 15000 from hdfc savings").
@@ -87,15 +91,24 @@ export async function draftEntry(config:AiConfig,ledger:Ledger,body:Record<strin
   check(config.key,'AI isn’t set up yet. Add GEMINI_API_KEY in Netlify and redeploy.',503);
   const note=typeof body.text==='string'?body.text.trim().slice(0,500):'';
   const image=body.image as {data?:unknown;mimeType?:unknown}|undefined;
+  const audio=body.audio as {data?:unknown;mimeType?:unknown}|undefined;
   const hasImage=!!image&&typeof image==='object';
-  check(note||hasImage,'Type a few words or choose a photo.');
-  const parts:Record<string,unknown>[]=[{text:prompt(ledger)+(note?`\n\nUser note: ${note}`:'\n\nNo note; use the image.')}];
+  const hasAudio=!!audio&&typeof audio==='object';
+  check(note||hasImage||hasAudio,'Type a few words, speak, or choose a photo.');
+  const parts:Record<string,unknown>[]=[{text:prompt(ledger)+(note?`\n\nUser note: ${note}`:hasAudio?'\n\nNo typed note; listen to the recording.':'\n\nNo note; use the image.')}];
+  if(hasAudio){
+    check(typeof audio.data==='string'&&/^[A-Za-z0-9+/=]+$/.test(audio.data.slice(0,200))&&audio.data.length<=maxImageChars,'That recording is too long. Keep it under 30 seconds.',413);
+    const type=typeof audio.mimeType==='string'?audio.mimeType.split(';')[0].trim().toLowerCase():'';
+    check(audioTypes.includes(type),'That recording format isn’t supported.');
+    parts.push({inline_data:{mime_type:type,data:audio.data}});
+  }
   if(hasImage){
     check(typeof image.data==='string'&&/^[A-Za-z0-9+/=]+$/.test(image.data.slice(0,200))&&image.data.length<=maxImageChars,'Choose a smaller photo.',413);
     check(typeof image.mimeType==='string'&&imageTypes.includes(image.mimeType),'Use a JPEG, PNG or HEIC photo.');
     parts.push({inline_data:{mime_type:image.mimeType,data:image.data}});
   }
-  const model=config.model?.trim()||defaultModel;
+  let model=config.model?.trim()||defaultModel;
+  const fallback=config.fallbackModel?.trim()||defaultFallback;
   const call=()=>(config.fetch??fetch)(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
     method:'POST',
     headers:{'Content-Type':'application/json','x-goog-api-key':config.key!},
@@ -105,7 +118,13 @@ export async function draftEntry(config:AiConfig,ledger:Ledger,body:Record<strin
   try {
     response=await call();
     // Gemini is sometimes briefly overloaded (500/503): try once more before giving up.
-    if(response.status===500||response.status===503){await new Promise(done=>setTimeout(done,config.fetch?0:1200));response=await call();}
+    const busy=(status:number)=>status===500||status===503||status===429;
+    if(busy(response.status)){await new Promise(done=>setTimeout(done,config.fetch?0:1200));response=await call();}
+    // Still busy: switch to the lighter fallback model, which usually has spare capacity.
+    if(busy(response.status)&&fallback!==model){
+      console.error(`[ai] ${model} is busy (${response.status}); trying ${fallback}`);
+      model=fallback;response=await call();
+    }
   } catch(error) {
     console.error('[ai] Could not reach Gemini:',(error as Error)?.message);
     check(false,'Couldn’t reach Gemini. Check the internet connection and try again.',502);
@@ -127,5 +146,6 @@ export async function draftEntry(config:AiConfig,ledger:Ledger,body:Record<strin
   let parsed:Record<string,unknown>;
   try{parsed=JSON.parse(text);}catch{parsed={};}
   check(parsed&&typeof parsed==='object'&&Object.keys(parsed).length,'Gemini couldn’t read that. Try a clearer photo or add a few words.',422);
-  return toDraft(parsed,ledger);
+  const draft=toDraft(parsed,ledger);
+  return hasAudio&&typeof parsed.heard==='string'&&parsed.heard.trim()?{...draft,heard:parsed.heard.trim().slice(0,300)}:draft;
 }

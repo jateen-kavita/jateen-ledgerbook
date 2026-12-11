@@ -1,12 +1,14 @@
-import React,{useState} from 'react';
-import {ActivityIndicator,Platform,TextInput,View} from 'react-native';
+import React,{useEffect,useRef,useState} from 'react';
+import {ActivityIndicator,Animated,Easing,Platform,TextInput,View} from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
+import {IOSOutputFormat,AudioQuality,requestRecordingPermissionsAsync,setAudioModeAsync,useAudioRecorder,useAudioRecorderState,type RecordingOptions} from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import {ImageManipulator,SaveFormat} from 'expo-image-manipulator';
 import {LinearGradient} from 'expo-linear-gradient';
-import {Camera,CheckCircle2,ImageIcon,PenLine,ShieldCheck,Sparkles} from 'lucide-react-native';
+import {Camera,CheckCircle2,ImageIcon,Mic,PenLine,ShieldCheck,Sparkles,Square} from 'lucide-react-native';
 import type {EntryDraft} from '../shared/ledger';
 import {errorText,type LedgerClient} from './client';
-import {Button,Card,FadeIn,Label,Notice,PressScale,T,dark,font,s,stagger,useTheme} from './ui';
+import {Button,Card,FadeIn,Label,Notice,PressScale,T,dark,font,s,stagger,useReducedMotion,useTheme} from './ui';
 
 export type AiDraft=EntryDraft;
 
@@ -20,9 +22,77 @@ async function prepare(asset:ImagePicker.ImagePickerAsset) {
   return {data:saved.base64,mimeType:'image/jpeg'};
 }
 
+// Voice notes: 16 kHz mono WAV on iPhone (small, and a format Gemini reads directly), at most 30 seconds.
+const maxSeconds=30;
+const voiceOptions:RecordingOptions={
+  extension:'.wav',sampleRate:16000,numberOfChannels:1,bitRate:256000,
+  ios:{extension:'.wav',outputFormat:IOSOutputFormat.LINEARPCM,audioQuality:AudioQuality.HIGH,linearPCMBitDepth:16,linearPCMIsBigEndian:false,linearPCMIsFloat:false},
+  android:{extension:'.m4a',outputFormat:'mpeg4',audioEncoder:'aac'},
+  web:{mimeType:'audio/webm'},
+};
+const voiceType=Platform.OS==='ios'?'audio/wav':Platform.OS==='android'?'audio/mp4':'audio/webm';
+async function readBase64(uri:string) {
+  if(Platform.OS!=='web')return FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64});
+  const blob=await (await fetch(uri)).blob();
+  return new Promise<string>((done,fail)=>{const reader=new FileReader();reader.onload=()=>done(String(reader.result).split(',')[1]??'');reader.onerror=fail;reader.readAsDataURL(blob);});
+}
+/** Small mic inside the text box: tap to speak, tap again to stop. The recording is sent to Gemini, which logs what was said. */
+function useVoiceNote({onRecorded,onError}:{onRecorded:(audio:{data:string;mimeType:string})=>Promise<void>;onError:(message:string)=>void}) {
+  const recorder=useAudioRecorder(voiceOptions);
+  const status=useAudioRecorderState(recorder,250);
+  const [recording,setRecording]=useState(false);
+  const [sending,setSending]=useState(false);
+  const limit=useRef<ReturnType<typeof setTimeout>|null>(null);
+  useEffect(()=>()=>{if(limit.current)clearTimeout(limit.current);},[]);
+  async function start() {
+    try{
+      const permission=await requestRecordingPermissionsAsync();
+      if(!permission.granted){onError('Allow microphone access in iPhone Settings to speak an expense.');return;}
+      await setAudioModeAsync({allowsRecording:true,playsInSilentMode:true});
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      setRecording(true);
+      limit.current=setTimeout(()=>void stop(),maxSeconds*1000);
+    }catch(error){onError(errorText(error));setRecording(false);}
+  }
+  async function stop() {
+    if(limit.current){clearTimeout(limit.current);limit.current=null;}
+    setRecording(false);setSending(true);
+    try{
+      await recorder.stop();
+      await setAudioModeAsync({allowsRecording:false,playsInSilentMode:true}).catch(()=>{});
+      if(!recorder.uri)throw new Error('Nothing was recorded. Try again.');
+      await onRecorded({data:await readBase64(recorder.uri),mimeType:voiceType});
+    }catch(error){onError(errorText(error));}
+    finally{setSending(false);}
+  }
+  return {recording,sending,seconds:Math.floor((status.durationMillis??0)/1000),toggle:()=>void (recording?stop():start())};
+}
+function MicButton({recording,sending,disabled,onPress}:{recording:boolean;sending:boolean;disabled:boolean;onPress:()=>void}) {
+  const c=useTheme();
+  const reduced=useReducedMotion();
+  const [pulse]=useState(()=>new Animated.Value(0));
+  useEffect(()=>{
+    if(!recording||reduced){pulse.setValue(0);return;}
+    const loop=Animated.loop(Animated.timing(pulse,{toValue:1,duration:1100,easing:Easing.out(Easing.quad),useNativeDriver:Platform.OS!=='web'}));
+    loop.start();
+    return ()=>loop.stop();
+  },[recording,reduced]);
+  const color=recording?c.coral:c.netFlow;
+  return <View style={{width:40,height:40,alignItems:'center',justifyContent:'center'}}>
+    {recording&&<Animated.View pointerEvents="none" style={{position:'absolute',width:40,height:40,borderRadius:20,backgroundColor:color+'55',
+      opacity:pulse.interpolate({inputRange:[0,1],outputRange:[.9,0]}),transform:[{scale:pulse.interpolate({inputRange:[0,1],outputRange:[.8,1.6]})}]}}/>}
+    <PressScale accessibilityRole="button" accessibilityLabel={recording?'Stop recording':'Speak an expense'} disabled={disabled||sending} onPress={onPress} scale={.9}
+      style={{width:36,height:36,borderRadius:18,alignItems:'center',justifyContent:'center',
+        backgroundColor:recording?color:color+'26',borderWidth:1,borderColor:color+'88',opacity:disabled&&!recording?.5:1}}>
+      {sending?<ActivityIndicator size="small" color={color}/>:recording?<Square size={13} color={dark.ink} fill={dark.ink}/>:<Mic size={18} color={color} strokeWidth={2.2}/>}
+    </PressScale>
+  </View>;
+}
+
 const examples=['450rs Swiggy on HDFC CC for chicken and naan','Salary ₹45,000 credited to HDFC','Moved ₹10,000 from HDFC to ICICI','Paid HDFC CC bill ₹15,000 from HDFC'];
 const steps=[
-  {icon:PenLine,title:'Describe or scan',detail:'A few words, a bill or a UPI screenshot.'},
+  {icon:PenLine,title:'Speak, type or scan',detail:'Say it, write a few words, or use a bill or UPI screenshot.'},
   {icon:Sparkles,title:'AI logs it for you',detail:'Amount, merchant, category, payment method, bank and a note.'},
   {icon:CheckCircle2,title:'See it logged',detail:'Anything off? Fix it from Transactions like any entry.'},
 ];
@@ -31,9 +101,10 @@ const steps=[
 export function AiScreen({client,onDraft}:{client:LedgerClient;onDraft:(draft:AiDraft)=>Promise<void>}) {
   const c=useTheme();
   const [text,setText]=useState('');
-  const [busy,setBusy]=useState<'text'|'photo'|null>(null);
+  const [busy,setBusy]=useState<'text'|'photo'|'voice'|null>(null);
   const [error,setError]=useState('');
-  async function send(payload:{text?:string;image?:{data:string;mimeType:string}},kind:'text'|'photo') {
+  const voice=useVoiceNote({onError:setError,onRecorded:audio=>send({audio},'voice')});
+  async function send(payload:{text?:string;image?:{data:string;mimeType:string};audio?:{data:string;mimeType:string}},kind:'text'|'photo'|'voice') {
     setBusy(kind);setError('');
     try{
       const draft=await client.call<AiDraft>('ai/draft','POST',payload);
@@ -79,19 +150,29 @@ export function AiScreen({client,onDraft}:{client:LedgerClient;onDraft:(draft:Ai
         <View style={{paddingHorizontal:7,paddingVertical:2,borderRadius:10,borderWidth:1,borderColor:c.netFlow}}><T size={10} weight="bold" tone="netFlow">BETA</T></View>
       </View>
       <T size={24} weight="display" style={{letterSpacing:-.5}}>Log expenses in seconds</T>
-      <T size={13} tone="muted">Describe a payment in your own words or scan a bill. AI logs it straight to your ledger and shows you the confirmation.</T>
+      <T size={13} tone="muted">Speak or type a payment in your own words, or scan a bill. AI logs it straight to your ledger and shows you the confirmation.</T>
     </LinearGradient></FadeIn>
 
     <FadeIn delay={stagger(1,70)}><Card style={{padding:14,gap:12}}>
-      <Label>Describe it</Label>
-      <TextInput accessibilityLabel="Describe the transaction" value={text} onChangeText={setText} editable={!busy} multiline maxLength={500}
-        placeholder="e.g. 450rs paid for Swiggy using HDFC CC for chicken and naan" placeholderTextColor={c.dim} textAlignVertical="top"
-        style={{minHeight:92,padding:12,borderRadius:12,borderWidth:1,borderColor:text?c.netFlow+'88':c.border,backgroundColor:c.raised,color:c.text,fontFamily:font.regular,fontSize:15}}/>
+      <Label>Type or speak it</Label>
+      <View>
+        <TextInput accessibilityLabel="Describe the transaction" value={voice.recording||voice.sending?'':text} onChangeText={setText} editable={!busy&&!voice.recording} multiline maxLength={500}
+          placeholder={voice.recording?'':'e.g. 450rs paid for Swiggy using HDFC CC for chicken and naan'} placeholderTextColor={c.dim} textAlignVertical="top"
+          style={{minHeight:92,padding:12,paddingRight:52,borderRadius:12,borderWidth:1,borderColor:voice.recording?c.coral+'99':text?c.netFlow+'88':c.border,
+            backgroundColor:c.raised,color:c.text,fontFamily:font.regular,fontSize:15}}/>
+        {(voice.recording||voice.sending)&&<View pointerEvents="none" style={{position:'absolute',left:14,top:12,right:56,gap:3}}>
+          <T size={14} weight="bold" style={{color:voice.recording?c.coral:c.text}}>{voice.recording?`Listening… 0:${String(voice.seconds).padStart(2,'0')}`:'Logging what you said…'}</T>
+          {voice.recording&&<T size={12} tone="muted">Speak naturally, then tap ■ to stop.</T>}
+        </View>}
+        <View style={{position:'absolute',right:6,bottom:6}}>
+          <MicButton recording={voice.recording} sending={voice.sending} disabled={!!busy&&busy!=='voice'} onPress={voice.toggle}/>
+        </View>
+      </View>
       <View style={[s.wrap,{gap:6}]}>{examples.map(example=><PressScale key={example} accessibilityRole="button" disabled={!!busy} onPress={()=>setText(example)}
         style={{paddingHorizontal:10,paddingVertical:6,borderRadius:16,borderWidth:1,borderColor:c.border,backgroundColor:c.raised}}>
         <T size={11} tone="muted">{example}</T>
       </PressScale>)}</View>
-      <Button kind="primary" icon={Sparkles} disabled={!!busy||!text.trim()} onPress={()=>void send({text:text.trim()},'text')}>
+      <Button kind="primary" icon={Sparkles} disabled={!!busy||voice.recording||!text.trim()} onPress={()=>void send({text:text.trim()},'text')}>
         {busy==='text'?'Logging…':'Log it'}
       </Button>
     </Card></FadeIn>
@@ -120,7 +201,7 @@ export function AiScreen({client,onDraft}:{client:LedgerClient;onDraft:(draft:Ai
 
     <View style={[s.row,{gap:8,alignItems:'flex-start',paddingHorizontal:2}]}>
       <ShieldCheck size={14} color={c.dim}/>
-      <T size={11} tone="dim" style={{flex:1}}>AI is in beta and can make mistakes, so check your entries now and then. Your note or photo, plus the names of your categories, payment methods and banks, are sent to Google Gemini to read it. Your transactions stay on your own server.</T>
+      <T size={11} tone="dim" style={{flex:1}}>AI is in beta and can make mistakes, so check your entries now and then. Your voice note, text or photo, plus the names of your categories, payment methods and banks, are sent to Google Gemini to read it. Your transactions stay on your own server.</T>
     </View>
   </View>;
 }

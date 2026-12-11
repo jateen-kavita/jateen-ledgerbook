@@ -161,7 +161,7 @@ export function monthSummary(ledger:Ledger, end = today()) {
 }
 
 export type EntryDraft={kind:Kind;amount:number|null;date:string|null;merchant:string;
-  categoryId:string|null;methodId:string|null;accountId:string|null;destinationId:string|null;note:string};
+  categoryId:string|null;methodId:string|null;accountId:string|null;destinationId:string|null;note:string;heard?:string};
 /**
  * Turns an AI draft into an entry ready to save, filling gaps the same way the Add screen does
  * (today's date, default bank, first payment method, first category). Returns what is missing

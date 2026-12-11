@@ -10,6 +10,7 @@
     "android":{"package":"com.jateen.ledgerbook"},
     "web":{"output":"single","favicon":"./assets/app-icon.png","bundler":"metro"},
     "plugins":["expo-router","expo-font","expo-secure-store","expo-sharing",["expo-local-authentication",{"faceIDPermission":"Use Face ID to unlock your Ledgerbook."}],
-      ["expo-image-picker",{"photosPermission":"Ledger reads the bill or screenshot you choose so it can fill in an entry.","cameraPermission":"Ledger uses the camera to photograph a bill so it can fill in an entry.","microphonePermission":false}]]
+      ["expo-audio",{"microphonePermission":"Ledger uses the microphone so you can speak an expense instead of typing it."}],
+      ["expo-image-picker",{"photosPermission":"Ledger reads the bill or screenshot you choose so it can fill in an entry.","cameraPermission":"Ledger uses the camera to photograph a bill so it can fill in an entry."}]]
   }
 }

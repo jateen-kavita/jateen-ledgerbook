@@ -194,7 +194,7 @@ function App(){
       const entry=await session.client.call<Entry>('entries','POST',{...result.input,requestId:Crypto.randomUUID()});
       void session.reload();
       setOverlay({type:'saved',entry});
-      toast('Logged by AI');
+      toast(draft.heard?`Logged: “${draft.heard}”`:'Logged by AI',{duration:draft.heard?4500:3000});
     }catch(error){
       setOverlay({type:'entry',draft,initial:draft.kind});
       toast(errorText(error),{tone:'error',duration:4500});

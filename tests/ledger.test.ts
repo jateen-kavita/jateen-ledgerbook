@@ -347,11 +347,39 @@ test('AI shows Google’s reason and retries once when Gemini is overloaded',asy
   let calls=0;
   const fake=(async()=>{const reply=replies[Math.min(calls++,replies.length-1)];return new Response(JSON.stringify(reply.body),{status:reply.status});}) as unknown as typeof fetch;
   const error=await draftEntry({key:'k',fetch:fake},ledger,{text:'450'}).catch(e=>e);
-  assert.equal(calls,2);
+  assert.equal(calls,3); // main model twice, then the fallback model
   assert.match(error.message,/503: The model is overloaded/);
   calls=0; replies.splice(0,2,{status:503,body:{error:{message:'busy'}}},{status:200,body:{candidates:[{content:{parts:[{text:'{"kind":"debit","amount_rupees":450,"merchant":"","note":""}'}]}}]} as any});
   const ok=await draftEntry({key:'k',fetch:fake},ledger,{text:'450'});
   assert.equal(ok.amount,45000);
   const denied=await draftEntry({key:'k',fetch:(async()=>new Response(JSON.stringify({error:{message:'API key not valid.'}}),{status:400})) as unknown as typeof fetch},ledger,{text:'450'}).catch(e=>e);
   assert.match(denied.message,/rejected.*API key not valid/);
+});
+test('AI switches to the fallback model when the main one is overloaded',async()=>{
+  const {draftEntry}=await import('../server/ai');
+  const ledger:Ledger={accounts:[],categories:[],methods:[],entries:[],defaultId:null};
+  const urls:string[]=[];
+  const fake=(async(url:string)=>{
+    urls.push(url);
+    if(url.includes('gemini-flash-latest'))return new Response(JSON.stringify({error:{message:'This model is currently experiencing high demand.'}}),{status:503});
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:'{"kind":"debit","amount_rupees":450,"merchant":"Swiggy","note":""}'}]}}]}),{status:200});
+  }) as unknown as typeof fetch;
+  const draft=await draftEntry({key:'k',fetch:fake},ledger,{text:'450 swiggy'});
+  assert.equal(draft.amount,45000);
+  assert.equal(urls.length,3);
+  assert.match(urls[2],/gemini-flash-lite-latest/);
+});
+test('AI listens to a voice note and returns what it heard',async()=>{
+  const {draftEntry}=await import('../server/ai');
+  const ledger:Ledger={accounts:[],categories:[],methods:[],entries:[],defaultId:null};
+  let sent:any=null;
+  const fake=(async(_url:string,init:RequestInit)=>{sent=JSON.parse(init.body as string);
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:'{"kind":"debit","amount_rupees":450,"merchant":"Swiggy","note":"Chicken and naan","heard":"Paid four fifty for Swiggy on HDFC credit card for chicken and naan"}'}]}}]}),{status:200});}) as unknown as typeof fetch;
+  const draft=await draftEntry({key:'k',fetch:fake},ledger,{audio:{data:'UklGRg'+'A'.repeat(2000),mimeType:'audio/wav'}});
+  assert.equal(draft.amount,45000);
+  assert.equal(draft.heard,'Paid four fifty for Swiggy on HDFC credit card for chicken and naan');
+  assert.equal(sent.contents[0].parts[1].inline_data.mime_type,'audio/wav');
+  assert.match(sent.contents[0].parts[0].text,/listen to the recording/);
+  const bad=await draftEntry({key:'k',fetch:fake},ledger,{audio:{data:'AAAA',mimeType:'video/mp4'}}).catch(e=>e);
+  assert.equal(bad.status,400);
 });
