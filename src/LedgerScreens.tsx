@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {Pressable,TextInput,View} from 'react-native';
-import {ArrowLeftRight,CalendarDays,ChevronDown,CreditCard,Download,FileText,Eye,EyeOff,Info,Landmark,Plus,ReceiptText,Search,Tags} from 'lucide-react-native';
+import {ArrowLeftRight,CalendarDays,ChevronDown,ChevronLeft,ChevronRight,List,CreditCard,Download,FileText,Eye,EyeOff,Info,Landmark,Plus,ReceiptText,Search,Tags} from 'lucide-react-native';
 import {accountBalance,cardActivity,dayTotals,cardConsumed,dateLabel,inr,isCreditCardMethod,kinds,parsePaise,today,transactionRowKey,transactionRows,validDate,type Account,type Filters,type Kind,type Ledger,type Method,type TransactionRow} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {CashFlow,EntryRow} from './Dashboard';
@@ -8,7 +8,7 @@ import {useSwipeRows} from './SwipeActions';
 import {exportStatement} from './Receipt';
 import {monthName,monthRange,recentMonths} from '../shared/statement';
 import {playSound} from './sounds';
-import {Button,Card,Chip,DateField,Empty,FadeIn,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,stagger,font,paymentColor,s,useMedium,useTheme,useToast} from './ui';
+import {Button,Card,Chip,Segments,DateField,Empty,FadeIn,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,stagger,font,paymentColor,s,useMedium,useTheme,useToast} from './ui';
 
 export function Transactions({ledger,client,openEntry,onActions,add,onExport,onSwipeAction}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;onActions:(id:string)=>void;add:()=>void;onExport:(filters:Filters)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void}) {
   const c=useTheme();
@@ -19,6 +19,9 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
   const [limit,setLimit]=useState(50);
   const swipe=useSwipeRows({ledger,client,onSwipeAction});
   const [statement,setStatement]=useState(false);
+  const [view,setView]=useState<'list'|'calendar'>('list');
+  const [month,setMonth]=useState(()=>today().slice(0,7));
+  const [picked,setPicked]=useState(()=>today());
   const matches=transactionRows(ledger,filters);
   const groups=new Map<string,typeof matches>();
   for(const row of matches.slice(0,limit)) groups.set(row.date,[...(groups.get(row.date)??[]),row]);
@@ -38,6 +41,7 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
         <Search size={17} color={c.muted}/><TextInput accessibilityLabel="Search transactions" value={filters.search??''} onChangeText={search=>{setLimit(50);setFilters({...filters,search});}}
           placeholder="Search Swiggy, card, or notes…" placeholderTextColor={c.dim} style={{flex:1,color:c.text,fontFamily:font.regular,fontSize:14,minHeight:42}}/>
     </View>
+    <View style={s.row}><Segments rounded value={view} onChange={setView} items={[{key:'list',label:'List',color:c.accent},{key:'calendar',label:'Calendar',color:c.accent}]}/></View>
     <View style={{gap:6}}>
       <View style={[s.wrap,{gap:4}]}>
         <Chip label="Date" selected={!!(filters.start||filters.end)} icon={CalendarDays} onPress={()=>open('date')}/>
@@ -57,8 +61,16 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
         <Button kind="ghost" style={{minHeight:34,paddingHorizontal:7}} icon={FileText} onPress={()=>setStatement(true)}>Export PDF</Button>
       </View>
     </View>
+    {view==='calendar'&&<CalendarMonth month={month} setMonth={setMonth} picked={picked} pick={setPicked} daily={daily}>
+      {(daily.get(picked)??[]).length?<FadeIn key={picked} offset={8} duration={220} style={{gap:8}}>
+        <DayHeader date={picked} rows={daily.get(picked)??[]}/>
+        <Card style={{overflow:'hidden'}}>{(daily.get(picked)??[]).map((row,i,rows)=>swipe.wrap(row,<EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
+          onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>))}</Card>
+      </FadeIn>:<Card><Empty icon={CalendarDays} title={`Nothing on ${dateLabel(picked)}`} detail="Tap another day, or add a transaction."
+        action={<Button onPress={add}>Add a transaction</Button>}/></Card>}
+    </CalendarMonth>}
     {/* Re-keyed on every search or filter change so the new results fade in. */}
-    <FadeIn key={JSON.stringify(filters)} offset={8} duration={220} style={{gap:15}}>
+    {view==='list'&&<FadeIn key={JSON.stringify(filters)} offset={8} duration={220} style={{gap:15}}>
     {[...groups].map(([date,rows],index)=><FadeIn key={date} delay={stagger(index,40)} offset={10} duration={240} style={{gap:8}}>
       <DayHeader date={date} rows={daily.get(date)??rows}/>
       <Card style={{overflow:'hidden'}}>{rows.map((row,i)=>swipe.wrap(row,<EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
@@ -68,7 +80,7 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
     {!matches.length&&<Card><Empty icon={ReceiptText} title={ledger.entries.length?'No matching transactions':'No transactions yet'}
       detail={ledger.entries.length?'Try a different search or remove a filter.':'Add a debit, credit, or transfer to begin.'}
       action={<Button onPress={ledger.entries.length?()=>setFilters({}):add}>{ledger.entries.length?'Clear search and filters':'Add a transaction'}</Button>}/></Card>}
-    </FadeIn>
+    </FadeIn>}
     {swipe.popup}
     {statement&&<StatementSheet ledger={ledger} close={()=>setStatement(false)}/>}
     {panel&&<Sheet title={choices.find(choice=>choice.field===panel)?.label??'Date range'} onClose={()=>setPanel(null)}>
@@ -81,6 +93,69 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
       <View style={s.wrap}><Button kind="primary" onPress={()=>{if((draft.start&&!validDate(draft.start))||(draft.end&&!validDate(draft.end))||(draft.start&&draft.end&&draft.start>draft.end)){setError('Choose a valid date range.');return;}setFilters(draft);setLimit(50);setPanel(null);}}>Apply filter</Button>
       {panel==='date'&&<Button onPress={()=>setDraft({...draft,start:'',end:''})}>Clear dates</Button>}</View>
     </Sheet>}
+  </View>;
+}
+/** Short amount for a calendar cell: 849, 1.2k, 45k, 1.5L. */
+export function shortInr(paise:number) {
+  const r=paise/100;
+  if(r>=1e5)return (r/1e5).toFixed(r>=1e6?0:1).replace(/\.0$/,'')+'L';
+  if(r>=1e3)return (r/1e3).toFixed(r>=1e4?0:1).replace(/\.0$/,'')+'k';
+  return String(Math.round(r));
+}
+const weekdays=['M','T','W','T','F','S','S'];
+/** Month grid (weeks start Monday). Each day shows what was spent, a teal dot for money in, and a warmer tint on bigger days. */
+function CalendarMonth({month,setMonth,picked,pick,daily,children}:{month:string;setMonth:(m:string)=>void;picked:string;pick:(d:string)=>void;daily:Map<string,TransactionRow[]>;children:React.ReactNode}) {
+  const c=useTheme();
+  const now=today();
+  const [y,m]=month.split('-').map(Number);
+  const first=new Date(Date.UTC(y,m-1,1));
+  const days=new Date(Date.UTC(y,m,0)).getUTCDate();
+  const lead=(first.getUTCDay()+6)%7;
+  const shift=(by:number)=>{const d=new Date(Date.UTC(y,m-1+by,1));const next=d.toISOString().slice(0,7);setMonth(next);
+    pick(next===now.slice(0,7)?now:next+'-01');};
+  const cells:(string|null)[]=[...Array(lead).fill(null),...Array.from({length:days},(_,i)=>`${month}-${String(i+1).padStart(2,'0')}`)];
+  while(cells.length%7)cells.push(null);
+  const totals=new Map(cells.filter((d):d is string=>!!d).map(d=>[d,dayTotals(daily.get(d)??[])] as const));
+  const max=Math.max(1,...[...totals.values()].map(t=>t.spent));
+  const monthSpent=[...totals.values()].reduce((a,t)=>a+t.spent,0);
+  const monthIn=[...totals.values()].reduce((a,t)=>a+t.received,0);
+  const label=new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(first);
+  return <View style={{gap:15}}>
+    <Card style={{padding:12,gap:10}}>
+      <View style={s.between}>
+        <Pressable accessibilityLabel="Previous month" onPress={()=>shift(-1)} hitSlop={10} style={{padding:6}}><ChevronLeft size={20} color={c.muted}/></Pressable>
+        <View style={{alignItems:'center',gap:2}}>
+          <T size={16} weight="bold">{label}</T>
+          <View style={[s.row,{gap:10}]}>
+            <T size={11} weight="medium" style={{color:c.coral}}>Spent −{inr(monthSpent)}</T>
+            {monthIn>0&&<T size={11} weight="medium" style={{color:c.teal}}>In +{inr(monthIn)}</T>}
+          </View>
+        </View>
+        <Pressable accessibilityLabel="Next month" onPress={()=>shift(1)} hitSlop={10} style={{padding:6}}><ChevronRight size={20} color={c.muted}/></Pressable>
+      </View>
+      <View style={{flexDirection:'row'}}>{weekdays.map((d,i)=><T key={i} size={10} tone="dim" weight="bold" style={{flex:1,textAlign:'center',letterSpacing:1}}>{d}</T>)}</View>
+      <View style={{gap:4}}>{Array.from({length:cells.length/7},(_,w)=><View key={w} style={{flexDirection:'row',gap:4}}>
+        {cells.slice(w*7,w*7+7).map((date,i)=>{
+          if(!date)return <View key={i} style={{flex:1}}/>;
+          const t=totals.get(date)!;
+          const selected=date===picked, isToday=date===now, future=date>now;
+          const heat=t.spent?0.08+0.32*(t.spent/max):0;
+          const alpha=Math.round(heat*255).toString(16).padStart(2,'0');
+          return <Pressable key={date} accessibilityLabel={`${dateLabel(date)}, spent ${inr(t.spent)}`} onPress={()=>pick(date)}
+            style={{flex:1,minHeight:58,borderRadius:10,paddingTop:5,paddingBottom:4,alignItems:'center',gap:1,
+              backgroundColor:selected?c.accent:t.spent?c.coral+alpha:'transparent',
+              borderWidth:1,borderColor:selected?c.accent:isToday?c.accent:'transparent',opacity:future?.45:1}}>
+            <T size={13} weight={selected||isToday?'bold':'medium'} style={{color:selected?c.ink:c.text}}>{Number(date.slice(8))}</T>
+            {t.spent>0&&<T size={9.5} weight="bold" style={{color:selected?c.ink:c.coral}}>−{shortInr(t.spent)}</T>}
+            {t.received>0&&<T size={9.5} weight="bold" style={{color:selected?c.ink:c.teal}}>+{shortInr(t.received)}</T>}
+          </Pressable>;})}
+      </View>)}</View>
+      <View style={[s.row,{gap:12,justifyContent:'center'}]}>
+        <View style={[s.row,{gap:5}]}><View style={{width:10,height:10,borderRadius:3,backgroundColor:c.coral+'66'}}/><T size={10} tone="muted">Darker = spent more</T></View>
+        <T size={10} weight="bold" style={{color:c.coral}}>−Spent</T><T size={10} weight="bold" style={{color:c.teal}}>+Money in</T>
+      </View>
+    </Card>
+    {children}
   </View>;
 }
 function DayPill({label,amount,color}:{label:string;amount:string;color:string}) {
