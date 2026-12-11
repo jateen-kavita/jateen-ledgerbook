@@ -27,7 +27,7 @@ export function useReducedMotion() {
   return reduced;
 }
 /** Fades and slides its content up into place when it first appears. */
-export function FadeIn({children,delay=0,offset=12,duration=280,style}:{children:React.ReactNode;delay?:number;offset?:number;duration?:number;style?:StyleProp<ViewStyle>}) {
+export function FadeIn({children,delay=0,offset=12,slideX=0,duration=280,style}:{children:React.ReactNode;delay?:number;offset?:number;slideX?:number;duration?:number;style?:StyleProp<ViewStyle>}) {
   const reduced=useReducedMotion();
   const [value]=useState(()=>new Animated.Value(0));
   useEffect(()=>{
@@ -36,7 +36,7 @@ export function FadeIn({children,delay=0,offset=12,duration=280,style}:{children
     animation.start();
     return ()=>animation.stop();
   },[reduced]);
-  return <Animated.View style={[style,{opacity:value,transform:[{translateY:value.interpolate({inputRange:[0,1],outputRange:[offset,0]})}]}]}>{children}</Animated.View>;
+  return <Animated.View style={[style,{opacity:value,transform:[{translateY:value.interpolate({inputRange:[0,1],outputRange:[offset,0]})},{translateX:value.interpolate({inputRange:[0,1],outputRange:[slideX,0]})}]}]}>{children}</Animated.View>;
 }
 /** Stagger delay for the n-th item in a list, capped so long lists don't wait. */
 export const stagger=(index:number,step=45)=>Math.min(index,8)*step;

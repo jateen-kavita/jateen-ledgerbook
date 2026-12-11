@@ -34,6 +34,7 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
     {label:'Bank account',field:'accountId',items:ledger.accounts},
     {label:'Category',field:'categoryId',items:ledger.categories},
   ] as const;
+  const exportStyle={minHeight:32,paddingVertical:5,paddingHorizontal:9,gap:5,borderRadius:20,backgroundColor:c.accent+'1A',borderColor:c.accent+'45',borderWidth:1};
   const open=(field:NonNullable<typeof panel>)=>{setDraft(filters);setError('');setPanel(field);};
   return <View style={{gap:15}}>
     <CashFlow entries={matches} compact/>
@@ -53,24 +54,24 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
         methods={ledger.methods.filter(method=>!method.archived||ledger.entries.some(row=>row.methodId===method.id))}
         onChange={methodId=>{setLimit(50);setFilters({...filters,methodId});}}/>
     </View>
-    <View style={[s.between,{flexWrap:'wrap'}]}>
-      <Label>{matches.length} {matches.length===1?'transaction':'transactions'}</Label>
-      <View style={[s.wrap,{gap:4}]}>
+    <View style={[s.between,{gap:6}]}>
+      <View style={{flexShrink:1}}><Label>{matches.length} {matches.length===1?'transaction':'transactions'}</Label></View>
+      <View style={[s.row,{gap:5}]}>
         {!!count&&<Button kind="ghost" style={{minHeight:34,paddingHorizontal:7}} onPress={()=>setFilters({search:filters.search})}>Clear</Button>}
-        <Button kind="ghost" style={{minHeight:34,paddingHorizontal:7}} icon={Download} onPress={()=>onExport(filters)}>Export CSV</Button>
-        <Button kind="ghost" style={{minHeight:34,paddingHorizontal:7}} icon={FileText} onPress={()=>setStatement(true)}>Export PDF</Button>
+        <Button kind="ghost" style={exportStyle} icon={Download} onPress={()=>onExport(filters)}>Export CSV</Button>
+        <Button kind="ghost" style={exportStyle} icon={FileText} onPress={()=>setStatement(true)}>Export PDF</Button>
       </View>
     </View>
-    {view==='calendar'&&<CalendarMonth month={month} setMonth={setMonth} picked={picked} pick={setPicked} daily={daily}>
+    {view==='calendar'&&<FadeIn key="calendar" slideX={28} offset={0} duration={320}><CalendarMonth month={month} setMonth={setMonth} picked={picked} pick={setPicked} daily={daily}>
       {(daily.get(picked)??[]).length?<FadeIn key={picked} offset={8} duration={220} style={{gap:8}}>
         <DayHeader date={picked} rows={daily.get(picked)??[]}/>
         <Card style={{overflow:'hidden'}}>{(daily.get(picked)??[]).map((row,i,rows)=>swipe.wrap(row,<EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
           onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>))}</Card>
       </FadeIn>:<Card><Empty icon={CalendarDays} title={`Nothing on ${dateLabel(picked)}`} detail="Tap another day, or add a transaction."
         action={<Button onPress={add}>Add a transaction</Button>}/></Card>}
-    </CalendarMonth>}
+    </CalendarMonth></FadeIn>}
     {/* Re-keyed on every search or filter change so the new results fade in. */}
-    {view==='list'&&<FadeIn key={JSON.stringify(filters)} offset={8} duration={220} style={{gap:15}}>
+    {view==='list'&&<FadeIn key={view+JSON.stringify(filters)} slideX={-28} offset={0} duration={320} style={{gap:15}}>
     {[...groups].map(([date,rows],index)=><FadeIn key={date} delay={stagger(index,40)} offset={10} duration={240} style={{gap:8}}>
       <DayHeader date={date} rows={daily.get(date)??rows}/>
       <Card style={{overflow:'hidden'}}>{rows.map((row,i)=>swipe.wrap(row,<EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
@@ -111,7 +112,8 @@ function CalendarMonth({month,setMonth,picked,pick,daily,children}:{month:string
   const first=new Date(Date.UTC(y,m-1,1));
   const days=new Date(Date.UTC(y,m,0)).getUTCDate();
   const lead=(first.getUTCDay()+6)%7;
-  const shift=(by:number)=>{const d=new Date(Date.UTC(y,m-1+by,1));const next=d.toISOString().slice(0,7);setMonth(next);
+  const [dir,setDir]=useState(0);
+  const shift=(by:number)=>{setDir(by);const d=new Date(Date.UTC(y,m-1+by,1));const next=d.toISOString().slice(0,7);setMonth(next);
     pick(next===now.slice(0,7)?now:next+'-01');};
   const cells:(string|null)[]=[...Array(lead).fill(null),...Array.from({length:days},(_,i)=>`${month}-${String(i+1).padStart(2,'0')}`)];
   while(cells.length%7)cells.push(null);
@@ -134,7 +136,7 @@ function CalendarMonth({month,setMonth,picked,pick,daily,children}:{month:string
         <Pressable accessibilityLabel="Next month" onPress={()=>shift(1)} hitSlop={10} style={{padding:6}}><ChevronRight size={20} color={c.muted}/></Pressable>
       </View>
       <View style={{flexDirection:'row'}}>{weekdays.map((d,i)=><T key={i} size={10} tone="dim" weight="bold" style={{flex:1,textAlign:'center',letterSpacing:1}}>{d}</T>)}</View>
-      <View style={{gap:4}}>{Array.from({length:cells.length/7},(_,w)=><View key={w} style={{flexDirection:'row',gap:4}}>
+      <FadeIn key={month} slideX={dir*36} offset={0} duration={300} style={{gap:4}}>{Array.from({length:cells.length/7},(_,w)=><FadeIn key={w} delay={stagger(w,35)} offset={8} duration={260} style={{flexDirection:'row',gap:4}}>
         {cells.slice(w*7,w*7+7).map((date,i)=>{
           if(!date)return <View key={i} style={{flex:1}}/>;
           const t=totals.get(date)!;
@@ -149,7 +151,7 @@ function CalendarMonth({month,setMonth,picked,pick,daily,children}:{month:string
             {t.spent>0&&<T size={9.5} weight="bold" style={{color:selected?c.ink:c.coral}}>−{shortInr(t.spent)}</T>}
             {t.received>0&&<T size={9.5} weight="bold" style={{color:selected?c.ink:c.teal}}>+{shortInr(t.received)}</T>}
           </Pressable>;})}
-      </View>)}</View>
+      </FadeIn>)}</FadeIn>
       <View style={[s.row,{gap:12,justifyContent:'center'}]}>
         <View style={[s.row,{gap:5}]}><View style={{width:10,height:10,borderRadius:3,backgroundColor:c.coral+'66'}}/><T size={10} tone="muted">Darker = spent more</T></View>
         <T size={10} weight="bold" style={{color:c.coral}}>−Spent</T><T size={10} weight="bold" style={{color:c.teal}}>+Money in</T>

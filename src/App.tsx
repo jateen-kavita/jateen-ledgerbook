@@ -19,7 +19,7 @@ import {AiScreen,type AiDraft} from './AiFill';
 import {useLedgerSession} from './session';
 import {DeleteProvider,usePendingDeletes} from './pendingDeletes';
 import {errorText} from './client';
-import {playSound,setSoundsEnabled,soundForKind} from './sounds';
+import {playSound,preloadSounds,setSoundsEnabled,soundForKind} from './sounds';
 import {Busy,Button,EdgeBack,FullScreen,IconButton,PressScale,LedgerCovered,Notice,PageHeading,T,FadeIn,ScreenHostModal,Theme,ToastProvider,ToastView,dark,light,s,useReducedMotion,useTheme,useToast,useWide} from './ui';
 
 const tabs=[
@@ -221,6 +221,7 @@ function App(){
   };
   const deletes=usePendingDeletes(session.client,session.reload);
   useEffect(()=>{setSoundsEnabled(session.settings.sounds!==false);},[session.settings.sounds]);
+  useEffect(()=>{preloadSounds();},[]);
   const ledger=React.useMemo(()=>session.ledger&&deletes.hidden.size
     ?{...session.ledger,entries:session.ledger.entries.filter(row=>!deletes.hidden.has(row.id))}:session.ledger,[session.ledger,deletes.hidden]);
   return <DeleteProvider value={deletes.remove}><Theme.Provider value={c}><LedgerCovered.Provider value={session.covered}><StatusBar style={c===dark?'light':'dark'}/>
