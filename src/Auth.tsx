@@ -6,7 +6,7 @@ import {Delete,Fingerprint,LockKeyhole,ScanFace,ShieldCheck} from 'lucide-react-
 import {errorText} from './client';
 import {keypadFeedback} from './EntryEditor';
 import {biometricAvailable,type LedgerSession} from './session';
-import {Busy,Button,Card,Field,IconTile,Notice,T,s,useTheme} from './ui';
+import {Busy,Button,Card,Field,IconTile,Notice,T,s,useGreeting,useTheme} from './ui';
 
 export function PinPad({label,detail,submit,identity=false,onBiometric}:{label:string;detail:string;submit:(pin:string)=>Promise<void>;identity?:boolean;onBiometric?:()=>void}) {
   const c=useTheme();
@@ -101,12 +101,13 @@ export function Auth({session,reset,setReset}:{session:LedgerSession;reset:boole
     else await session.finishSetup();
   }
   const icon=Platform.OS==='ios'?ScanFace:Fingerprint;
+  const hello=`${useGreeting()}, Jateen`;
   if(session.stage==='lock'||session.stage==='setup'&&!offer) {
     return <View style={{flex:1,backgroundColor:c.bg}}>
       <LinearGradient pointerEvents="none" colors={[c.copper+'26',c.raised,c.bg]} locations={[0,.34,.9]} style={StyleSheet.absoluteFill}/>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow:1,alignItems:'center',justifyContent:'space-between',paddingTop:36,paddingHorizontal:22,paddingBottom:inset.bottom+14,gap:26}}>
         <View style={{flex:1,width:'100%',maxWidth:390,justifyContent:'center',alignItems:'center',gap:18}}>
-        <PinPad identity label={locked?'Jateen’s Ledgerbook':first?'Confirm your PIN':'Create an app PIN'}
+        <PinPad identity label={locked?hello:first?'Confirm your PIN':'Create an app PIN'}
           detail={locked?(unlockWithBio?`Enter your PIN or use ${Platform.OS==='ios'?'Face ID':'biometrics'}`:'Enter your four-digit PIN'):first?'Enter the same four digits again.':'Choose four digits to unlock this phone.'}
           submit={locked?session.unlockPin:create}
           onBiometric={unlockWithBio?()=>void unlockFace():undefined}/>
@@ -123,7 +124,7 @@ export function Auth({session,reset,setReset}:{session:LedgerSession;reset:boole
     <Card style={{width:'100%',maxWidth:440,padding:Platform.OS==='web'?28:20,gap:17}}>
       <View style={{alignItems:'center',gap:9}}>
         <Image source={require('../assets/rupee.png')} accessible={false} style={{width:58,height:58,borderRadius:17}}/>
-        <T size={24} weight="display" style={{textAlign:'center'}}>Jateen’s Ledgerbook</T>
+        <T size={24} weight="display" style={{textAlign:'center'}}>{hello}</T>
       </View>
       {session.stage==='initial'&&(session.bootError?<Notice onRetry={()=>void session.boot()}>{session.bootError}</Notice>:<Busy/>)}
       {session.stage==='sign-in'&&<>

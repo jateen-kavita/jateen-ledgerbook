@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import test from 'node:test';
-import {accountBalance,cardActivity,cardConsumed,dayTotals,filterEntries,groupAmountInput,isCreditCardMethod,parsePaise,rangeFor,summarize,today,transactionRows,validDate,type Entry,type EntryInput,type Ledger,type TransactionRow} from '../shared/ledger';
+import {accountBalance,cardActivity,cardConsumed,dayTotals,filterEntries,greeting,groupAmountInput,isCreditCardMethod,parsePaise,rangeFor,summarize,today,transactionRows,validDate,type Entry,type EntryInput,type Ledger,type TransactionRow} from '../shared/ledger';
 import {handler} from '../server/handler';
 import {localDatabase} from '../server/local-db';
 import {createPrivateUser} from '../server/security';
@@ -162,4 +162,12 @@ test('Day totals show spending, hide empty credit and skip CC repayment postings
   assert.deepEqual(dayTotals(spendOnly),{spent:26050,received:0,count:3});
   const mixed=[...spendOnly,row('4','credit',500000),row('5','debit',300000,{repaymentSide:'bank'}),row('5','credit',300000,{repaymentSide:'card'})];
   assert.deepEqual(dayTotals(mixed),{spent:26050,received:500000,count:6});
+});
+test('Greeting follows the time of day in India',()=>{
+  assert.equal(greeting(new Date('2026-12-11T00:30:00Z')),'Good Morning');   // 6:00 am IST
+  assert.equal(greeting(new Date('2026-12-11T06:29:00Z')),'Good Morning');   // 11:59 am IST
+  assert.equal(greeting(new Date('2026-12-11T06:30:00Z')),'Good Afternoon'); // 12:00 pm IST
+  assert.equal(greeting(new Date('2026-12-11T11:29:00Z')),'Good Afternoon'); // 4:59 pm IST
+  assert.equal(greeting(new Date('2026-12-11T11:30:00Z')),'Good Evening');   // 5:00 pm IST
+  assert.equal(greeting(new Date('2026-12-11T18:00:00Z')),'Good Evening');   // 11:30 pm IST
 });

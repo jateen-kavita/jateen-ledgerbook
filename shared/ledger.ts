@@ -21,6 +21,11 @@ export const entryKindLabel = (kind:Kind,method?:Method) =>
 export const inr = (paise:number, fixed = false) => new Intl.NumberFormat('en-IN', {style:'currency',currency:'INR',minimumFractionDigits:fixed || paise % 100 !== 0 ? 2 : 0,maximumFractionDigits:2}).format(paise / 100);
 export const today = (now = new Date()) => new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
 export const dateLabel = (date:string, year = false) => new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:year?'numeric':undefined,timeZone:'UTC'}).format(new Date(date+'T00:00:00Z'));
+/** Greeting for the current time in India: morning until noon, afternoon until 5 pm, then evening. */
+export function greeting(now = new Date()) {
+  const hour = Number(new Intl.DateTimeFormat('en-GB',{timeZone:timezone,hour:'2-digit',hourCycle:'h23'}).format(now));
+  return hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Afternoon' : 'Good Evening';
+}
 export function validDate(value:unknown): value is string {
   if(typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.slice(0,4) < '1900') return false;
   const date = new Date(value+'T00:00:00Z');

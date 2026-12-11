@@ -5,7 +5,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {LinearGradient} from 'expo-linear-gradient';
 import {ArrowDownLeft,ArrowUpRight,ArrowLeftRight,CalendarDays,CheckCircle2,ChevronRight,CircleDollarSign,CreditCard,Fuel,HeartPulse,Plane,ShieldCheck,ShoppingBag,ShoppingBasket,Utensils,X,Zap} from 'lucide-react-native';
-import {dateLabel,isDebitCardName,today,validDate,type Entry,type Method} from '../shared/ledger';
+import {dateLabel,greeting,isDebitCardName,today,validDate,type Entry,type Method} from '../shared/ledger';
 
 export const dark={bg:'#111315',side:'#151719',surface:'#191C20',raised:'#21252B',border:'#2B3037',edge:'#373B43',
   text:'#F3EFEA',muted:'#A2A7B0',dim:'#858B95',accent:'#FFB596',copper:'#D9825B',teal:'#6FD7D2',coral:'#FFB4AB',netFlow:'#C5B3FF',ink:'#25140D'};
@@ -109,9 +109,18 @@ export function T({children,size=14,tone='text',weight='regular',style,lines}:{c
   return <Text numberOfLines={lines} style={[{color:theme[tone],fontSize:size,fontFamily:font[weight],lineHeight:Math.ceil(size*1.25)},style]}>{children}</Text>;
 }
 export const Label=({children,tone='muted'}:{children:React.ReactNode;tone?:Tone})=><T tone={tone} size={11} weight="bold" style={{letterSpacing:1.45,textTransform:'uppercase'}}>{children}</T>;
+/** Time-of-day greeting that updates itself as the day moves on. */
+export function useGreeting() {
+  const [text,setText]=useState(()=>greeting());
+  useEffect(()=>{
+    const timer=setInterval(()=>setText(greeting()),60_000);
+    return ()=>clearInterval(timer);
+  },[]);
+  return text;
+}
 export function PageHeading({title,action}:{title:string;action?:React.ReactNode}) {
   return <View style={s.between}>
-    <View style={{gap:2,flex:1}}><Label>Jateen’s Ledgerbook</Label><T size={24} weight="display" style={{letterSpacing:-.4}}>{title}</T></View>
+    <View style={{gap:2,flex:1}}><Label>{useGreeting()}, Jateen</Label><T size={24} weight="display" style={{letterSpacing:-.4}}>{title}</T></View>
     {action}
   </View>;
 }
