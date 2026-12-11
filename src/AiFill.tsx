@@ -90,7 +90,6 @@ function MicButton({recording,sending,disabled,onPress}:{recording:boolean;sendi
   </View>;
 }
 
-const examples=['450rs Swiggy on HDFC CC for chicken and naan','Salary ₹45,000 credited to HDFC','Moved ₹10,000 from HDFC to ICICI','Paid HDFC CC bill ₹15,000 from HDFC'];
 const steps=[
   {icon:PenLine,title:'Speak, type or scan',detail:'Say it, write a few words, or use a bill or UPI screenshot.'},
   {icon:Sparkles,title:'AI logs it for you',detail:'Amount, merchant, category, payment method, bank and a note.'},
@@ -157,7 +156,7 @@ export function AiScreen({client,onDraft}:{client:LedgerClient;onDraft:(draft:Ai
       <Label>Type or speak it</Label>
       <View>
         <TextInput accessibilityLabel="Describe the transaction" value={voice.recording||voice.sending?'':text} onChangeText={setText} editable={!busy&&!voice.recording} multiline maxLength={500}
-          placeholder={voice.recording?'':'e.g. 450rs paid for Swiggy using HDFC CC for chicken and naan'} placeholderTextColor={c.dim} textAlignVertical="top"
+          placeholder={voice.recording?'':'Describe the payment, or tap the mic to speak'} placeholderTextColor={c.dim} textAlignVertical="top"
           style={{minHeight:92,padding:12,paddingRight:52,borderRadius:12,borderWidth:1,borderColor:voice.recording?c.coral+'99':text?c.netFlow+'88':c.border,
             backgroundColor:c.raised,color:c.text,fontFamily:font.regular,fontSize:15}}/>
         {(voice.recording||voice.sending)&&<View pointerEvents="none" style={{position:'absolute',left:14,top:12,right:56,gap:3}}>
@@ -168,10 +167,6 @@ export function AiScreen({client,onDraft}:{client:LedgerClient;onDraft:(draft:Ai
           <MicButton recording={voice.recording} sending={voice.sending} disabled={!!busy&&busy!=='voice'} onPress={voice.toggle}/>
         </View>
       </View>
-      <View style={[s.wrap,{gap:6}]}>{examples.map(example=><PressScale key={example} accessibilityRole="button" disabled={!!busy} onPress={()=>setText(example)}
-        style={{paddingHorizontal:10,paddingVertical:6,borderRadius:16,borderWidth:1,borderColor:c.border,backgroundColor:c.raised}}>
-        <T size={11} tone="muted">{example}</T>
-      </PressScale>)}</View>
       <Button kind="primary" icon={Sparkles} disabled={!!busy||voice.recording||!text.trim()} onPress={()=>void send({text:text.trim()},'text')}>
         {busy==='text'?'Logging…':'Log it'}
       </Button>
