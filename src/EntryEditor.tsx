@@ -110,10 +110,10 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,onClose,
   const context=kind==='debit'||kind==='settlement'?selectedMethod?.name:kind==='credit'?selectedCategory?.name:undefined;
   const types=[{key:'debit',label:'Debit',color:dark.coral},{key:'credit',label:'Credit',color:dark.teal},{key:'transfer',label:'Transfer',color:dark.accent}] as const;
   const header=<View style={[s.row,{gap:6}]}>
-    <IconButton icon={CalendarDays} label={`Transaction date, ${dateLabel(date,true)}`} onPress={()=>{if(!editLocked)setShowDate(!showDate);}}/>
+    <IconButton icon={CalendarDays} color={showDate?c.accent:c.teal} label={`Transaction date, ${dateLabel(date,true)}`} onPress={()=>{if(!editLocked)setShowDate(!showDate);}}/>
     <Segments items={types}
       value={selectableKind} onChange={setType} rounded/>
-    <IconButton icon={X} label={entry?'Close edit transaction':'Close quick entry'} onPress={close}/>
+    <IconButton icon={X} color={c.coral} label={entry?'Close edit transaction':'Close quick entry'} onPress={close}/>
   </View>;
   const displayAmount=groupAmountInput(value);
   const reduced=useReducedMotion();

@@ -1,8 +1,8 @@
 import React,{useState} from 'react';
 import {Pressable,View} from 'react-native';
-import {ArrowLeft,ArrowRight,CalendarDays,ChevronDown,ChevronUp,ReceiptText} from 'lucide-react-native';
+import {ArrowLeft,ArrowRight,CalendarDays,ChevronDown,ChevronUp,Minus,ReceiptText,TrendingDown,TrendingUp} from 'lucide-react-native';
 import Svg,{Circle,Path} from 'react-native-svg';
-import {dateLabel,entryKindLabel,filterEntries,inr,periods,rangeFor,signedAmount,summarize,today,transactionRowKey,transactionRows,validDate,type Entry,type Ledger,type Period,type TransactionRow} from '../shared/ledger';
+import {dateLabel,entryKindLabel,filterEntries,inr,monthSummary,periods,rangeFor,signedAmount,summarize,today,transactionRowKey,transactionRows,validDate,type Entry,type Ledger,type Period,type TransactionRow} from '../shared/ledger';
 import {useSwipeRows} from './SwipeActions';
 import type {LedgerClient} from './client';
 import {Button,Card,Chip,DateField,Empty,FadeIn,FullScreen,IconButton,IconTile,Label,Notice,PaymentTag,Sheet,T,entryIcon,s,stagger,useMedium,useTheme} from './ui';
@@ -128,7 +128,60 @@ function SpendingChart({categories,ledger,open}:{categories:CategoryTotals;ledge
     </View>:<Empty title="No spending to chart" detail="Categories with positive net spending in this period will appear here."/>}
   </Card>;
 }
-export function Dashboard({ledger,client,openEntry,onActions,onSwipeAction,onDeleted,viewAll,add}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;onActions:(id:string)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void;onDeleted:()=>void;viewAll:()=>void;add:()=>void}) {
+/** This month at a glance: spending vs the same days last month, top category and biggest expense. */
+function MonthSummary({ledger,openEntry}:{ledger:Ledger;openEntry:(id:string)=>void}) {
+  const c=useTheme();
+  const summary=monthSummary(ledger);
+  const month=new Intl.DateTimeFormat('en-IN',{month:'long',timeZone:'UTC'}).format(new Date(summary.start+'T00:00:00Z'));
+  const category=summary.topCategory?ledger.categories.find(x=>x.id===summary.topCategory!.id):undefined;
+  const biggest=summary.biggest;
+  const biggestCategory=biggest?ledger.categories.find(x=>x.id===biggest.categoryId):undefined;
+  const up=summary.change!==null&&summary.change>0;
+  const changeColor=summary.change===null||summary.change===0?c.muted:up?c.coral:c.teal;
+  const Trend=summary.change===null||summary.change===0?Minus:up?TrendingUp:TrendingDown;
+  return <Card style={{padding:14,gap:12}}>
+    <View style={[s.between,{alignItems:'flex-start'}]}>
+      <View style={{flex:1,gap:3}}>
+        <T size={16} weight="bold">{month} so far</T>
+        <T size={11} tone="muted">{dateLabel(summary.start)} – {dateLabel(summary.end,true)}</T>
+      </View>
+      <View style={{alignItems:'flex-end',gap:2}}>
+        <T size={11} tone="muted">Spent</T>
+        <T size={20} weight="display" tone="coral">{inr(summary.spent)}</T>
+      </View>
+    </View>
+    <View style={[s.row,{gap:8,padding:10,borderRadius:10,backgroundColor:changeColor+'1A',borderWidth:1,borderColor:changeColor+'44'}]}>
+      <Trend size={18} color={changeColor}/>
+      <View style={{flex:1,gap:2}}>
+        <T size={13} weight="bold" style={{color:changeColor}}>
+          {summary.change===null?'Nothing to compare yet':summary.change===0?'Same as last month':`${Math.abs(summary.change)}% ${up?'more':'less'} than last month`}
+        </T>
+        <T size={11} tone="muted">
+          {summary.change===null?'No spending in the same days last month.':`Same days last month: ${inr(summary.sameDays)}`} · Last month total {inr(summary.lastTotal)}
+        </T>
+      </View>
+    </View>
+    <View style={{flexDirection:'row',gap:8}}>
+      <View style={{flex:1,gap:4,padding:10,borderRadius:10,backgroundColor:c.raised}}>
+        <T size={11} tone="muted">Top category</T>
+        {category&&summary.topCategory?<>
+          <View style={[s.row,{gap:6}]}><IconTile icon={entryIcon({kind:'debit'} as Entry,category.name)} color={category.color} size={26}/>
+            <T size={14} weight="bold" lines={1} style={{flexShrink:1}}>{category.name}</T></View>
+          <T size={12} weight="medium" tone="coral">{inr(summary.topCategory.amount)} · {summary.topCategory.share}%</T>
+        </>:<T size={12} tone="muted">No spending yet</T>}
+      </View>
+      <Pressable accessibilityRole="button" disabled={!biggest} onPress={()=>biggest&&openEntry(biggest.id)}
+        style={({pressed})=>({flex:1,gap:4,padding:10,borderRadius:10,backgroundColor:pressed?c.edge:c.raised})}>
+        <T size={11} tone="muted">Biggest expense</T>
+        {biggest?<>
+          <T size={14} weight="bold" lines={1}>{biggest.merchant||biggestCategory?.name||'Expense'}</T>
+          <T size={12} weight="medium" tone="coral">{inr(biggest.amount)} · {dateLabel(biggest.date)}</T>
+        </>:<T size={12} tone="muted">No expenses yet</T>}
+      </Pressable>
+    </View>
+  </Card>;
+}
+export function Dashboard({ledger,client,openEntry,onActions,onSwipeAction,viewAll,add}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;onActions:(id:string)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void;viewAll:()=>void;add:()=>void}) {
   const c=useTheme();
   const wide=useMedium();
   const [period,setPeriod]=useState<Period>('This Month');
@@ -138,7 +191,7 @@ export function Dashboard({ledger,client,openEntry,onActions,onSwipeAction,onDel
   const [dates,setDates]=useState(custom);
   const [dateError,setDateError]=useState('');
   const [categoryId,setCategoryId]=useState('');
-  const swipe=useSwipeRows({ledger,client,onSwipeAction,onDeleted});
+  const swipe=useSwipeRows({ledger,client,onSwipeAction});
   const range=period==='Custom'?custom:rangeFor(period);
   const label=`${dateLabel(range.start)} – ${dateLabel(range.end,true)}`;
   const entries=filterEntries(ledger,range);
@@ -187,9 +240,9 @@ export function Dashboard({ledger,client,openEntry,onActions,onSwipeAction,onDel
         </View>}
     </View>
     {wide?<View style={{flexDirection:'row',gap:16,alignItems:'flex-start'}}>
-      <View style={{flex:1.53,gap:16}}>{recentList}<CashFlow entries={entries} range={label}/></View>
+      <View style={{flex:1.53,gap:16}}>{recentList}<MonthSummary ledger={ledger} openEntry={openEntry}/><CashFlow entries={entries} range={label}/></View>
       <View style={{flex:1}}>{chart}</View>
-    </View>:<>{recentList}<CashFlow entries={entries} range={label}/>{chart}</>}
+    </View>:<>{recentList}<FadeIn delay={180}><MonthSummary ledger={ledger} openEntry={openEntry}/></FadeIn><CashFlow entries={entries} range={label}/>{chart}</>}
     {select&&<Sheet title="Spending period" onClose={()=>setSelect(false)}>
       <View style={s.wrap}>{periods.filter(p=>p!=='Custom').map(p=><Chip key={p} label={p} selected={p===period} onPress={()=>{setPeriod(p);setSelect(false);}}/>)}</View>
       <Label>Custom range</Label>

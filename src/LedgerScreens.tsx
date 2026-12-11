@@ -1,20 +1,23 @@
 import React,{useState} from 'react';
 import {Pressable,TextInput,View} from 'react-native';
-import {ArrowLeftRight,CalendarDays,ChevronDown,CreditCard,Download,Eye,EyeOff,Info,Landmark,Plus,ReceiptText,Search,Tags} from 'lucide-react-native';
+import {ArrowLeftRight,CalendarDays,ChevronDown,CreditCard,Download,FileText,Eye,EyeOff,Info,Landmark,Plus,ReceiptText,Search,Tags} from 'lucide-react-native';
 import {accountBalance,cardActivity,dayTotals,cardConsumed,dateLabel,inr,isCreditCardMethod,kinds,parsePaise,today,transactionRowKey,transactionRows,validDate,type Account,type Filters,type Kind,type Ledger,type Method,type TransactionRow} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {CashFlow,EntryRow} from './Dashboard';
 import {useSwipeRows} from './SwipeActions';
-import {Button,Card,Chip,DateField,Empty,FadeIn,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,stagger,font,paymentColor,s,useMedium,useTheme} from './ui';
+import {exportStatement} from './Receipt';
+import {monthName,monthRange,recentMonths} from '../shared/statement';
+import {Button,Card,Chip,DateField,Empty,FadeIn,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,stagger,font,paymentColor,s,useMedium,useTheme,useToast} from './ui';
 
-export function Transactions({ledger,client,openEntry,onActions,add,onExport,onSwipeAction,onDeleted}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;onActions:(id:string)=>void;add:()=>void;onExport:(filters:Filters)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void;onDeleted:()=>void}) {
+export function Transactions({ledger,client,openEntry,onActions,add,onExport,onSwipeAction}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;onActions:(id:string)=>void;add:()=>void;onExport:(filters:Filters)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void}) {
   const c=useTheme();
   const [filters,setFilters]=useState<Filters>({});
   const [draft,setDraft]=useState<Filters>({});
   const [panel,setPanel]=useState<'date'|'accountId'|'categoryId'|'kind'|null>(null);
   const [error,setError]=useState('');
   const [limit,setLimit]=useState(50);
-  const swipe=useSwipeRows({ledger,client,onSwipeAction,onDeleted});
+  const swipe=useSwipeRows({ledger,client,onSwipeAction});
+  const [statement,setStatement]=useState(false);
   const matches=transactionRows(ledger,filters);
   const groups=new Map<string,typeof matches>();
   for(const row of matches.slice(0,limit)) groups.set(row.date,[...(groups.get(row.date)??[]),row]);
@@ -50,6 +53,7 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
       <View style={[s.wrap,{gap:4}]}>
         {!!count&&<Button kind="ghost" style={{minHeight:34,paddingHorizontal:7}} onPress={()=>setFilters({search:filters.search})}>Clear</Button>}
         <Button kind="ghost" style={{minHeight:34,paddingHorizontal:7}} icon={Download} onPress={()=>onExport(filters)}>Export CSV</Button>
+        <Button kind="ghost" style={{minHeight:34,paddingHorizontal:7}} icon={FileText} onPress={()=>setStatement(true)}>Export PDF</Button>
       </View>
     </View>
     {/* Re-keyed on every search or filter change so the new results fade in. */}
@@ -65,6 +69,7 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
       action={<Button onPress={ledger.entries.length?()=>setFilters({}):add}>{ledger.entries.length?'Clear search and filters':'Add a transaction'}</Button>}/></Card>}
     </FadeIn>
     {swipe.popup}
+    {statement&&<StatementSheet ledger={ledger} close={()=>setStatement(false)}/>}
     {panel&&<Sheet title={choices.find(choice=>choice.field===panel)?.label??'Date range'} onClose={()=>setPanel(null)}>
       {panel==='date'&&<View style={s.wrap}><DateField label="From date" optional value={draft.start??''} onChange={start=>setDraft({...draft,start})}/><DateField label="Through date" optional value={draft.end??''} onChange={end=>setDraft({...draft,end})}/></View>}
       {choices.filter(choice=>choice.field===panel).map(({field,items})=><View key={field} style={s.wrap}>
@@ -96,6 +101,30 @@ function DayHeader({date,rows}:{date:string;rows:TransactionRow[]}) {
       <T size={11} tone="muted" weight="mono">{count} {count===1?'entry':'entries'}</T>
     </View>
   </View>;
+}
+/** Pick a month and export its statement as a PDF. */
+function StatementSheet({ledger,close}:{ledger:Ledger;close:()=>void}) {
+  const c=useTheme();
+  const toast=useToast();
+  const months=recentMonths(today());
+  const counts=new Map(months.map(month=>{const {start,end}=monthRange(month);return [month,transactionRows(ledger,{start,end}).length] as const;}));
+  const [month,setMonth]=useState(months.find(item=>(counts.get(item)??0)>0)??months[0]);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  async function create() {
+    if(busy)return;
+    setBusy(true);setError('');
+    try{await exportStatement(ledger,month);toast(`Statement for ${monthName(month)} ready`);close();}
+    catch(error){if(!(error instanceof Error&&error.name==='AbortError'))setError(errorText(error));}
+    finally{setBusy(false);}
+  }
+  return <Sheet title="Monthly statement" onClose={()=>{if(!busy)close();}}>
+    <T size={13} tone="muted">Choose a month. The PDF lists every transaction with totals, spending by category and bank balances.</T>
+    <View style={s.wrap}>{months.map(item=>{const count=counts.get(item)??0;
+      return <Chip key={item} label={`${monthName(item)}${count?` · ${count}`:''}`} selected={item===month} tinted={count>0} color={c.accent} onPress={()=>setMonth(item)}/>;})}</View>
+    {error&&<Notice>{error}</Notice>}
+    <Button kind="primary" icon={FileText} disabled={busy} onPress={()=>void create()}>{busy?'Creating PDF…':`Create PDF for ${monthName(month)}`}</Button>
+  </Sheet>;
 }
 const hiddenBalance='₹ ••••••';
 function BalanceVisibility({section,visible,toggle}:{section:string;visible:boolean;toggle:()=>void}) {

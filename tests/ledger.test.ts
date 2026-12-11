@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import test from 'node:test';
-import {accountBalance,cardActivity,cardConsumed,dayTotals,filterEntries,greeting,groupAmountInput,isCreditCardMethod,parsePaise,rangeFor,summarize,today,transactionRows,validDate,type Entry,type EntryInput,type Ledger,type TransactionRow} from '../shared/ledger';
+import {accountBalance,cardActivity,cardConsumed,amountQuery,dayTotals,filterEntries,greeting,monthSummary,groupAmountInput,isCreditCardMethod,parsePaise,rangeFor,summarize,today,transactionRows,validDate,type Entry,type EntryInput,type Ledger,type TransactionRow} from '../shared/ledger';
 import {handler} from '../server/handler';
 import {localDatabase} from '../server/local-db';
 import {createPrivateUser} from '../server/security';
@@ -169,5 +169,91 @@ test('Greeting follows the time of day in India',()=>{
   assert.equal(greeting(new Date('2026-12-11T06:30:00Z')),'Good Afternoon'); // 12:00 pm IST
   assert.equal(greeting(new Date('2026-12-11T11:29:00Z')),'Good Afternoon'); // 4:59 pm IST
   assert.equal(greeting(new Date('2026-12-11T11:30:00Z')),'Good Evening');   // 5:00 pm IST
-  assert.equal(greeting(new Date('2026-12-11T18:00:00Z')),'Good Evening');   // 11:30 pm IST
+  assert.equal(greeting(new Date('2026-12-11T16:29:00Z')),'Good Evening');   // 9:59 pm IST
+  assert.equal(greeting(new Date('2026-12-11T16:30:00Z')),'Good Night');     // 10:00 pm IST
+  assert.equal(greeting(new Date('2026-12-11T20:30:00Z')),'Good Night');     // 2:00 am IST
+  assert.equal(greeting(new Date('2026-12-11T23:29:00Z')),'Good Night');     // 4:59 am IST
+  assert.equal(greeting(new Date('2026-12-11T23:30:00Z')),'Good Morning');   // 5:00 am IST
+});
+test('Search finds entries by amount',()=>{
+  const base={date:'2026-12-10',accountId:'a',destinationId:null,categoryId:null,methodId:null,merchant:'',note:'',refundId:null,reference:'',version:1,created:''};
+  const entries=[{...base,id:'1',kind:'debit' as const,amount:84900,merchant:'Swiggy'},{...base,id:'2',kind:'debit' as const,amount:160000,merchant:'HP Petrol'},
+    {...base,id:'3',kind:'debit' as const,amount:160050,merchant:'Shell'},{...base,id:'4',kind:'credit' as const,amount:4500000,merchant:'Salary'}];
+  const ledger:Ledger={accounts:[],categories:[],methods:[],entries,defaultId:null};
+  const find=(search:string)=>filterEntries(ledger,{search}).map(row=>row.merchant).sort();
+  assert.deepEqual(find('849'),['Swiggy']);
+  assert.deepEqual(find('₹849'),['Swiggy']);
+  assert.deepEqual(find('1,600'),['HP Petrol','Shell']);
+  assert.deepEqual(find('1600.50'),['Shell']);
+  assert.deepEqual(find('45000'),['Salary']);
+  assert.deepEqual(find('swig'),['Swiggy']);
+  assert.equal(amountQuery('Swiggy'),null);
+});
+test('Monthly summary compares with the same days last month',()=>{
+  const base={accountId:'a',destinationId:null,methodId:null,merchant:'',note:'',refundId:null,reference:'',version:1,created:''};
+  const row=(id:string,date:string,kind:'debit'|'credit'|'refund',amount:number,categoryId:string|null,merchant='')=>({...base,id,date,kind,amount,categoryId,merchant});
+  const ledger:Ledger={accounts:[],methods:[],defaultId:null,categories:[
+    {id:'food',name:'Food',kind:'debit',color:'#fff',archived:false},{id:'fuel',name:'Petrol',kind:'debit',color:'#fff',archived:false}],entries:[
+    row('1','2026-12-03','debit',60000,'food','Swiggy'),row('2','2026-12-10','debit',150000,'fuel','HP'),row('3','2026-12-11','refund',10000,'food'),
+    row('4','2026-12-01','credit',4500000,null,'Salary'),row('5','2026-12-12','debit',999900,'food','Future'),
+    row('6','2026-11-05','debit',100000,'food'),row('7','2026-11-25','debit',300000,'fuel')]};
+  const summary=monthSummary(ledger,'2026-12-11');
+  assert.equal(summary.spent,200000);        // 600 + 1,500 − 100 refund
+  assert.equal(summary.sameDays,100000);     // 1–11 Nov
+  assert.equal(summary.lastTotal,400000);    // all of Nov
+  assert.equal(summary.change,100);
+  assert.deepEqual(summary.topCategory,{id:'fuel',amount:150000,share:75});
+  assert.equal(summary.biggest?.merchant,'HP');
+  // 31 March is compared with 1–28 February.
+  assert.equal(monthSummary({...ledger,entries:[]},'2027-03-31').sameDays,0);
+  assert.equal(monthSummary({...ledger,entries:[]},'2027-03-31').change,null);
+});
+test('Monthly statement lists the month and escapes text',async()=>{
+  const {statementHtml,monthRange,recentMonths}=await import('../shared/statement');
+  assert.deepEqual(monthRange('2026-02'),{start:'2026-02-01',end:'2026-02-28'});
+  assert.deepEqual(recentMonths('2026-01-15',3),['2026-01','2025-12','2025-11']);
+  const base={accountId:'a',destinationId:null,methodId:null,categoryId:'food',note:'',refundId:null,reference:'R',version:1,created:''};
+  const ledger:Ledger={methods:[],defaultId:'a',accounts:[{id:'a',name:'HDFC',suffix:'',opening:100000,opened:'2026-01-01',archived:false,version:1}],
+    categories:[{id:'food',name:'Food',kind:'debit',color:'#fff',archived:false}],
+    entries:[{...base,id:'1',date:'2026-12-05',kind:'debit',amount:84900,merchant:'<Swiggy & Co>'},{...base,id:'2',date:'2026-11-30',kind:'debit',amount:5000,merchant:'Old'}]};
+  const html=statementHtml(ledger,'2026-12','2026-12-11');
+  assert.match(html,/Statement · December 2026/);
+  assert.match(html,/&lt;Swiggy &amp; Co&gt;/);
+  assert.doesNotMatch(html,/<Swiggy/);
+  assert.doesNotMatch(html,/>Old</);
+  assert.match(html,/1 transaction</);
+});
+test('Banks can be reordered and a credit card can be added with its details',async()=>{
+  const db=await localDatabase();
+  const send=handler(db);
+  const credentials={username:'order-tester@example.test',password:'local-test-only-password'};
+  await db.transaction(tx=>createPrivateUser(tx,credentials.username,credentials.password));
+  const login=await (await send(new Request('http://localhost/v1/auth/sign-in',{method:'POST',body:JSON.stringify(credentials)}))).json();
+  async function call<T>(path:string,method='GET',data?:object,status=200):Promise<T> {
+    const response=await send(new Request('http://localhost/v1/'+path,{method,body:data?JSON.stringify(data):undefined,headers:{Authorization:'Bearer '+login.access}}));
+    const result=await response.json();
+    assert.equal(response.status,status,result?.error??path);
+    return result as T;
+  }
+  const date=today();
+  for(const name of ['Zeta Bank','Alpha Bank','Mid Bank'])await call('accounts','POST',{name,opening:100000,opened:date});
+  let ledger=await call<Ledger>('ledger');
+  assert.deepEqual(ledger.accounts.map(a=>a.name),['Zeta Bank','Alpha Bank','Mid Bank']); // new banks are added at the end
+  const [zeta,alpha]=ledger.accounts;
+  await call('preferences/order','POST',{list:'accounts',id:alpha.id,neighborId:zeta.id,direction:-1});
+  ledger=await call<Ledger>('ledger');
+  assert.deepEqual(ledger.accounts.map(a=>a.name),['Alpha Bank','Zeta Bank','Mid Bank']);
+  // A stale move is refused.
+  await call('preferences/order','POST',{list:'accounts',id:alpha.id,neighborId:zeta.id,direction:-1},409);
+
+  const added=await call<{id:string}>('preferences/methods','POST',{name:'SBI Cashback',kind:'card',card:{limit:15000000,consumed:250000,billingDay:18}});
+  ledger=await call<Ledger>('ledger');
+  const card=ledger.methods.find(m=>m.id===added.id);
+  assert.equal(card?.card?.limit,15000000);
+  assert.equal(card?.card?.billingDay,18);
+  assert.equal(cardConsumed(card!,cardActivity(ledger.entries,card!.id)),250000);
+  // Card details only apply to credit cards, and the limit must be positive.
+  await call('preferences/methods','POST',{name:'Wallet',kind:'cash',card:{limit:100,consumed:0,billingDay:null}},400);
+  await call('preferences/methods','POST',{name:'Bad Card',kind:'card',card:{limit:0,consumed:0,billingDay:null}},400);
+  await db.close();
 });

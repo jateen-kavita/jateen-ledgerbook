@@ -1,13 +1,13 @@
 import React,{useEffect,useState} from 'react';
 import {Platform,Pressable,Switch,View} from 'react-native';
 import {ArrowDown,ArrowLeft,ArrowUp,ChevronRight,Download,Plus} from 'lucide-react-native';
-import {isDebitCardName,today,validDate,type Category,type Filters,type Ledger,type Method} from '../shared/ledger';
+import {isDebitCardName,parsePaise,today,validDate,type Account,type Category,type Filters,type Ledger,type Method} from '../shared/ledger';
 import {PinPad} from './Auth';
 import {ApiError,errorText} from './client';
 import {biometricAvailable,faceIdRequiresNativeBuild,type LedgerSession} from './session';
 import {Button,Card,Chip,DateField,Field,FullScreen,IconButton,Label,Notice,Segments,Sheet,T,s,useTheme} from './ui';
 
-type Dialog='relock'|'default'|'categories'|'methods'|'password'|'codes'|'export'|'signout'|'pin'|null;
+type Dialog='relock'|'default'|'categories'|'methods'|'accounts'|'password'|'codes'|'export'|'signout'|'pin'|null;
 const relockTimes=[{value:0,label:'Immediately'},{value:30,label:'After 30 seconds'},{value:60,label:'After 1 minute'},{value:300,label:'After 5 minutes'},{value:-1,label:'Manual only'}];
 const categoryGroups=[{label:'Spending',kind:'debit'},{label:'Income',kind:'credit'}] as const;
 function Setting({title,detail,onPress,toggle,disabled=false}:{title:string;detail:string;onPress:()=>void;toggle?:boolean;disabled?:boolean}){
@@ -34,13 +34,17 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
   const [item,setItem]=useState<Category|Method|null>(null);
   const [name,setName]=useState('');
   const [type,setType]=useState('debit');
+  // Details for a new credit card, saved together with the card.
+  const [cardLimit,setCardLimit]=useState('');
+  const [cardUsed,setCardUsed]=useState('');
+  const [cardBilling,setCardBilling]=useState('');
   useEffect(()=>{void biometricAvailable().then(setBio);},[]);
   const active=ledger.accounts.filter(a=>!a.archived);
   const selected=active.find(a=>a.id===ledger.defaultId);
   const biometryName=Platform.OS==='ios'?'Face ID':'Biometrics';
   function open(next:Dialog){
     setError('');setMessage('');setCurrent('');setPassword('');setCodes([]);setStep('verify');setFirstPin('');
-    setDates({start:'',end:''});setItem(null);setName('');setType(next==='methods'?'bank':'debit');setDialog(next);
+    setDates({start:'',end:''});setItem(null);setName('');setType(next==='methods'?'bank':'debit');setCardLimit('');setCardUsed('');setCardBilling('');setDialog(next);
   }
   async function run(work:()=>Promise<void>,note?:string,close=false){
     if(busy)return;
@@ -48,19 +52,22 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
     try{await work();if(note)setMessage(note);if(close)setDialog(null);}catch(error){setError(errorText(error));}finally{setBusy(false);}
   }
   const section=(title:string,content:React.ReactNode)=><View style={{gap:8}}><Label>{title}</Label><Card style={{overflow:'hidden'}}>{content}</Card></View>;
-  const choices:Record<Exclude<Dialog,null>,string>={relock:'Automatic relock',default:'Default bank',categories:'Categories',methods:'Payment methods',password:'Change password',codes:'Recovery codes',export:'Export ledger',signout:'Sign out',pin:'Change app PIN'};
-  const list=dialog==='categories'?ledger.categories:ledger.methods;
-  const isOrderDialog=dialog==='categories'||dialog==='methods';
-  const groups=dialog==='categories'
+  const choices:Record<Exclude<Dialog,null>,string>={relock:'Automatic relock',default:'Default bank',categories:'Categories',methods:'Payment methods',accounts:'Bank accounts',password:'Change password',codes:'Recovery codes',export:'Export ledger',signout:'Sign out',pin:'Change app PIN'};
+  type Row=Category|Method|Account;
+  const list:Row[]=dialog==='categories'?ledger.categories:dialog==='accounts'?ledger.accounts:ledger.methods;
+  const isOrderDialog=dialog==='categories'||dialog==='methods'||dialog==='accounts';
+  const groups:{label:string;rows:Row[]}[]=dialog==='categories'
     ?categoryGroups.map(group=>({label:group.label,rows:ledger.categories.filter(row=>!row.archived&&row.kind===group.kind)}))
+    :dialog==='accounts'?[{label:'Display order',rows:ledger.accounts.filter(row=>!row.archived)}]
     :[{label:'Display order',rows:ledger.methods.filter(row=>!row.archived)}];
+  const newCreditCard=dialog==='methods'&&!item&&type==='card'&&!isDebitCardName(name);
   const native=Platform.OS!=='web';
   const closeDialog=()=>{if(!busy)open(null);};
-  function move(row:Category|Method,neighbor:Category|Method|undefined,direction:-1|1){
+  function move(row:Row,neighbor:Row|undefined,direction:-1|1){
     if(!neighbor)return;
     void run(async()=>{
       try{
-        await session.client.call('preferences/order','POST',{list:dialog,kind:row.kind,id:row.id,neighborId:neighbor.id,direction});
+        await session.client.call('preferences/order','POST',{list:dialog,kind:'kind' in row?row.kind:undefined,id:row.id,neighborId:neighbor.id,direction});
       }catch(error){
         if(error instanceof ApiError&&error.status===409)await session.reload();
         throw error;
@@ -68,16 +75,17 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
       await session.reload();
     });
   }
-  function preferenceRow(row:Category|Method,previous?:Category|Method,next?:Category|Method){
-    const typeLabel=row.kind==='debit'?'Spending':row.kind==='credit'?'Income':isDebitCardName(row.name)?'Debit card'
-      :row.kind==='card'?'Credit card':row.kind==='bank'?'Bank':'Cash';
+  function preferenceRow(row:Row,previous?:Row,next?:Row){
+    const typeLabel=!('kind' in row)?(row.suffix?`Bank account ••${row.suffix}`:'Bank account')
+      :row.kind==='debit'?'Spending':row.kind==='credit'?'Income':isDebitCardName(row.name)?'Debit card'
+      :row.kind==='card'?('card' in row&&row.card?'Credit card · limit set':'Credit card'):row.kind==='bank'?'Bank':'Cash';
     return <View key={row.id} style={[s.between,{gap:4,paddingVertical:5,borderBottomWidth:1,borderBottomColor:c.border}]}>
       <View style={{flex:1,gap:3}}><T size={13} weight="bold">{row.name}</T><T size={11} tone="muted">{typeLabel}{row.archived?' · Archived':''}</T></View>
       {!row.archived&&<>
         <IconButton icon={ArrowUp} label={'Move '+row.name+' up'} onPress={()=>move(row,previous,-1)} disabled={busy||!previous} quiet/>
         <IconButton icon={ArrowDown} label={'Move '+row.name+' down'} onPress={()=>move(row,next,1)} disabled={busy||!next} quiet/>
       </>}
-      <Button kind="ghost" disabled={busy} onPress={()=>{setItem(row);setName(row.name);setType(row.kind);}}>Edit</Button>
+      {'kind' in row&&<Button kind="ghost" disabled={busy} onPress={()=>{setItem(row);setName(row.name);setType(row.kind);}}>Edit</Button>}
     </View>;
   }
   const dialogContent=<>
@@ -94,16 +102,32 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
         {list.some(row=>row.archived)&&<View style={{gap:4}}>
           <Label>Archived</Label>{list.filter(row=>row.archived).map(row=>preferenceRow(row))}
         </View>}
-        <Label>{item?'Edit item':'Add item'}</Label>
-        <Field label="Name" value={name} onChange={setName} maxLength={36} placeholder={dialog==='categories'?'e.g. Education':'e.g. Debit card'}/>
+        {dialog==='accounts'&&<T size={12} tone="muted">Add, rename or archive banks from the Accounts tab.</T>}
+        {dialog!=='accounts'&&<>
+        <Label>{item?'Edit item':dialog==='methods'?'Add payment method':'Add item'}</Label>
         {!item&&<View style={s.wrap}>{(dialog==='categories'?[['debit','Spending'],['credit','Income']]:[['bank','Bank / debit card'],['card','Credit card'],['cash','Cash']]).map(([key,label])=><Chip key={key} label={label} selected={type===key} onPress={()=>setType(key)}/>)}</View>}
-        <View style={s.wrap}><Button icon={Plus} kind="primary" disabled={busy||!name.trim()} onPress={()=>void run(async()=>{
-          await session.client.call('preferences/'+dialog,'POST',{id:item?.id,name,kind:type,archived:item?.archived});
-          await session.reload();setName('');setItem(null);
-        },'Saved.')}>{item?'Save changes':'Add item'}</Button>
+        <Field label={newCreditCard?'Card name':'Name'} value={name} onChange={setName} maxLength={36} placeholder={dialog==='categories'?'e.g. Education':newCreditCard?'e.g. SBI Cashback':'e.g. Debit card'}/>
+        {newCreditCard&&<Card style={{padding:12,gap:10,borderColor:c.accent+'55'}}>
+          <T size={13} weight="bold">Credit card details</T>
+          <Field label="Total limit (₹)" value={cardLimit} onChange={setCardLimit} placeholder="e.g. 150000"/>
+          <Field label="Amount already used (₹, optional)" value={cardUsed} onChange={setCardUsed} placeholder="0"/>
+          <Field label="Billing day (optional)" value={cardBilling} onChange={setCardBilling} numeric maxLength={2} placeholder="e.g. 18"/>
+          <T size={11} tone="muted">Purchases and repayments you log on this card update the amount used automatically.</T>
+        </Card>}
+        <View style={s.wrap}><Button icon={Plus} kind="primary" disabled={busy||!name.trim()||(newCreditCard&&!cardLimit.trim())} onPress={()=>void run(async()=>{
+          let card:{limit:number;consumed:number;billingDay:number|null}|undefined;
+          if(newCreditCard){
+            const limit=parsePaise(cardLimit.trim()), consumed=cardUsed.trim()?parsePaise(cardUsed.trim()):0, day=cardBilling.trim();
+            if(!limit||consumed===null||(day&&!/^(?:0?[1-9]|[12][0-9]|3[01])$/.test(day)))throw new Error('Enter a positive limit, a valid amount used and an optional billing day from 1 to 31.');
+            card={limit,consumed,billingDay:day?Number(day):null};
+          }
+          await session.client.call('preferences/'+dialog,'POST',{id:item?.id,name,kind:type,archived:item?.archived,card});
+          await session.reload();setName('');setItem(null);setCardLimit('');setCardUsed('');setCardBilling('');
+        },newCreditCard?'Credit card added.':'Saved.')}>{item?'Save changes':newCreditCard?'Add credit card':'Add item'}</Button>
           {item&&<Button disabled={busy} kind="ghost" onPress={()=>void run(async()=>{await session.client.call('preferences/'+dialog,'POST',{id:item.id,name:item.name,archived:!item.archived});await session.reload();setItem(null);setName('');},'Saved.')}>{item.archived?'Restore':'Archive'}</Button>}
           {item&&<Button onPress={()=>{setItem(null);setName('');setType(dialog==='methods'?'bank':'debit');}}>Cancel edit</Button>}
         </View>
+        </>}
       </>}
       {(dialog==='password'||dialog==='codes')&&!codes.length&&<>
         <Field label="Current password" value={current} onChange={setCurrent} maxLength={128} secret/>
@@ -157,16 +181,17 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
     </>)}
     {section('Preferences',<>
       <Setting title="Default bank" detail={selected?.name??'Choose a bank for Quick Entry'} onPress={()=>open('default')}/>
-      <Setting title="Categories" detail="Manage spending and income categories" onPress={()=>open('categories')}/>
-      <Setting title="Payment methods" detail="Manage bank, card, and cash methods" onPress={()=>open('methods')}/>
+      <Setting title="Bank accounts" detail="Arrange the order of your banks" onPress={()=>open('accounts')}/>
+      <Setting title="Payment methods & cards" detail="Add credit cards, manage methods and their order" onPress={()=>open('methods')}/>
+      <Setting title="Categories" detail="Manage spending and income categories and their order" onPress={()=>open('categories')}/>
     </>)}
     {section('Data & backup',<>
       <Setting title="Export CSV" detail="Download transactions for a selected date range" onPress={()=>open('export')}/>
       <Setting title="Sign out" detail="End your session on this device" onPress={()=>open('signout')}/>
     </>)}
-    {dialog==='categories'?<FullScreen onClose={closeDialog} header={
+    {isOrderDialog?<FullScreen onClose={closeDialog} avoidKeyboard={Platform.OS!=='web'} header={
       <View style={s.row}><IconButton icon={ArrowLeft} label="Back to Settings" onPress={closeDialog} quiet/>
-        <T size={24} weight="display">Categories</T></View>
+        <T size={24} weight="display">{choices[dialog]}</T></View>
     }>{dialogContent}</FullScreen>:dialog&&<Sheet title={choices[dialog]} onClose={closeDialog}>{dialogContent}</Sheet>}
   </View>;
 }

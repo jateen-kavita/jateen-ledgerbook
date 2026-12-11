@@ -21,10 +21,10 @@ export const entryKindLabel = (kind:Kind,method?:Method) =>
 export const inr = (paise:number, fixed = false) => new Intl.NumberFormat('en-IN', {style:'currency',currency:'INR',minimumFractionDigits:fixed || paise % 100 !== 0 ? 2 : 0,maximumFractionDigits:2}).format(paise / 100);
 export const today = (now = new Date()) => new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
 export const dateLabel = (date:string, year = false) => new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:year?'numeric':undefined,timeZone:'UTC'}).format(new Date(date+'T00:00:00Z'));
-/** Greeting for the current time in India: morning until noon, afternoon until 5 pm, then evening. */
+/** Greeting for the current time in India: morning 5 am–noon, afternoon until 5 pm, evening until 10 pm, then night. */
 export function greeting(now = new Date()) {
   const hour = Number(new Intl.DateTimeFormat('en-GB',{timeZone:timezone,hour:'2-digit',hourCycle:'h23'}).format(now));
-  return hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Afternoon' : 'Good Evening';
+  return hour >= 22 || hour < 5 ? 'Good Night' : hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Afternoon' : 'Good Evening';
 }
 export function validDate(value:unknown): value is string {
   if(typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.slice(0,4) < '1900') return false;
@@ -48,15 +48,27 @@ export function rangeFor(period:Exclude<Period,'Custom'>, end = today()) {
   const startMonth = {'This Month':month,'This Quarter':Math.floor((month-1)/3)*3+1,'Last 6 Months':month-5,'This Year':1}[period];
   return {start:new Date(Date.UTC(year,startMonth-1,1)).toISOString().slice(0,10),end};
 }
+/** If the search looks like an amount (849, ₹849, 1,600, 1600.50), the amount as typed without ₹ or commas. */
+export function amountQuery(search:string) {
+  const plain = search.replace(/[₹,\s]/g,'').replace(/^rs\.?/i,'');
+  return /^\d+(\.\d{0,2})?$/.test(plain) ? plain.replace(/\.$/,'') : null;
+}
+/** True when an amount in paise matches an amount query: whole rupees by prefix (84 → ₹849), decimals exactly. */
+export function amountMatches(paise:number, query:string) {
+  const rupees = paise / 100;
+  if(query.includes('.')) return Math.round(Number(query)*100) === paise;
+  return String(Math.trunc(rupees)).startsWith(query);
+}
 function matchingEntries<T extends TransactionRow>(ledger:Ledger,filters:Filters,rows:T[]) {
   const search = filters.search?.trim().toLowerCase();
+  const amount = search ? amountQuery(search) : null;
   return rows.filter(row =>
     (!filters.start || row.date >= filters.start) && (!filters.end || row.date <= filters.end) &&
     (!filters.accountId || row.accountId === filters.accountId || row.destinationId === filters.accountId) &&
     (!filters.categoryId || row.categoryId === filters.categoryId) &&
     (!filters.methodId || row.methodId === filters.methodId) &&
     (!filters.kind || row.kind === filters.kind || (filters.kind==='settlement'&&row.repaymentSide)) &&
-    (!search || [row.merchant,row.note,row.reference,row.repaymentSide?'CC Repay':undefined,ledger.categories.find(x=>x.id===row.categoryId)?.name,
+    (!search || (amount!==null && amountMatches(row.amount,amount)) || [row.merchant,row.note,row.reference,row.repaymentSide?'CC Repay':undefined,ledger.categories.find(x=>x.id===row.categoryId)?.name,
       ledger.methods.find(x=>x.id===row.methodId)?.name,...ledger.accounts.filter(x=>x.id===row.accountId||x.id===row.destinationId).map(x=>x.name)]
       .some(value=>value?.toLowerCase().includes(search))));
 }
@@ -120,3 +132,30 @@ export function cardConsumed(method:Method,activity:number) {
   return Math.max(0,(method.card?.consumed??0)+activity-(method.card?.activityAtSave??0));
 }
 export const signedAmount = (row:Entry) => (row.kind==='credit'||row.kind==='refund' ? '+' : row.kind==='transfer' ? '' : '−')+inr(row.amount);
+
+/**
+ * This month so far compared with the same days of last month (1st to today's date, capped at
+ * last month's length), plus last month's full total, the top spending category and the
+ * biggest single expense this month.
+ */
+export function monthSummary(ledger:Ledger, end = today()) {
+  const [year,month,day] = end.split('-').map(Number);
+  const iso = (y:number,m:number,d:number) => new Date(Date.UTC(y,m-1,d)).toISOString().slice(0,10);
+  const start = iso(year,month,1);
+  const lastStart = iso(year,month-1,1);
+  const lastLength = new Date(Date.UTC(year,month-1,0)).getUTCDate();
+  const lastSameDay = iso(year,month-1,Math.min(day,lastLength));
+  const lastEnd = iso(year,month-1,lastLength);
+  const current = filterEntries(ledger,{start,end});
+  const now = summarize(current);
+  const sameDays = summarize(filterEntries(ledger,{start:lastStart,end:lastSameDay})).spending;
+  const lastTotal = summarize(filterEntries(ledger,{start:lastStart,end:lastEnd})).spending;
+  const top = Object.entries(now.categories).filter(([,amount])=>amount>0).sort((a,b)=>b[1]-a[1])[0];
+  const biggest = current.filter(row=>row.kind==='debit').sort((a,b)=>b.amount-a.amount||b.date.localeCompare(a.date))[0];
+  return {
+    start, end, spent:now.spending, income:now.income, sameDays, lastTotal,
+    change: sameDays>0 ? Math.round((now.spending-sameDays)/sameDays*100) : null,
+    topCategory: top ? {id:top[0],amount:top[1],share:now.spending>0?Math.round(top[1]/now.spending*100):0} : null,
+    biggest: biggest ?? null,
+  };
+}

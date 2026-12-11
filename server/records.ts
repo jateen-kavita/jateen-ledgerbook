@@ -19,9 +19,25 @@ const accountFields = 'id,name,suffix,opening::float8,opened::text,archived,vers
 const entryFields = `id,reference,version,kind,amount::float8,date::text,created::text,
   account_id AS "accountId",destination_id AS "destinationId",category_id AS "categoryId",method_id AS "methodId",
   merchant,note,refund_id AS "refundId"`;
+/**
+ * Whether migration 004 (account display order) has been applied. Checked up front rather than by
+ * catching a failed query, because a failed query aborts the surrounding Postgres transaction.
+ */
+let accountOrdering=false;
+export async function hasAccountOrdering(db:Query) {
+  if(accountOrdering)return true;
+  const {rows}=await db.query(`SELECT 1 FROM information_schema.columns WHERE table_name='accounts' AND column_name='ordering'`);
+  accountOrdering=rows.length>0;
+  return accountOrdering;
+}
+/** Accounts in Jateen's chosen order (name order until migration 004 has been applied). */
+async function orderedAccounts(db:Query,owner:string) {
+  const order=await hasAccountOrdering(db)?'ordering,name,id':'name,id';
+  return db.query<Account>('SELECT '+accountFields+' FROM accounts WHERE owner=$1 ORDER BY '+order,[owner]);
+}
 export async function loadLedger(db:Query,owner:string):Promise<Ledger> {
   const [a,c,m,e,u] = await Promise.all([
-    db.query<Account>('SELECT '+accountFields+' FROM accounts WHERE owner=$1 ORDER BY name,id',[owner]),
+    orderedAccounts(db,owner),
     db.query<Category>('SELECT id,name,kind,color,archived FROM categories WHERE owner=$1 ORDER BY kind DESC,ordering,name,id',[owner]),
     db.query<Method>('SELECT id,name,kind,archived,card FROM methods WHERE owner=$1 ORDER BY ordering,name,id',[owner]),
     db.query<Entry>('SELECT '+entryFields+' FROM entries WHERE owner=$1 AND deleted IS NULL ORDER BY date DESC,created DESC,id',[owner]),
@@ -47,6 +63,8 @@ export async function writeAccount(tx:Query,owner:string,body:Record<string,unkn
     check(result.rows.length,'The account changed. Reload it and try again.',409);
   } else {
     await tx.query('INSERT INTO accounts(owner,id,name,suffix,opening,opened) VALUES($1,$2,$3,$4,$5,$6)',[owner,newId,name,suffix,opening,opened]);
+    // New banks go to the end of the list.
+    if(await hasAccountOrdering(tx))await tx.query('UPDATE accounts SET ordering=(SELECT COALESCE(MAX(ordering),0)+1 FROM accounts WHERE owner=$1) WHERE owner=$1 AND id=$2',[owner,newId]);
   }
   await tx.query(`UPDATE users SET default_id=(SELECT id FROM accounts WHERE owner=$1 AND NOT archived ORDER BY name,id LIMIT 1)
     WHERE id=$1 AND (default_id IS NULL OR NOT EXISTS(SELECT 1 FROM accounts WHERE owner=$1 AND id=default_id AND NOT archived))`,[owner]);

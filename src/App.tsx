@@ -15,6 +15,7 @@ import {Accounts,Transactions} from './LedgerScreens';
 import {exportCsv,Receipt,Saved} from './Receipt';
 import {Settings} from './Settings';
 import {useLedgerSession} from './session';
+import {DeleteProvider,usePendingDeletes} from './pendingDeletes';
 import {errorText} from './client';
 import {Busy,Button,EdgeBack,IconButton,LedgerCovered,Notice,PageHeading,T,FadeIn,Theme,ToastProvider,ToastView,dark,light,s,useReducedMotion,useTheme,useToast,useWide} from './ui';
 
@@ -160,8 +161,10 @@ function App(){
     if(action==='edit'){const entry=session.ledger?.entries.find(row=>row.id===id);if(entry)setOverlay({type:'entry',entry});}
     else setOverlay({type:'receipt',id,start:'notes'});
   };
-  const ledger=session.ledger;
-  return <Theme.Provider value={c}><LedgerCovered.Provider value={session.covered}><StatusBar style={c===dark?'light':'dark'}/>
+  const deletes=usePendingDeletes(session.client,session.reload);
+  const ledger=React.useMemo(()=>session.ledger&&deletes.hidden.size
+    ?{...session.ledger,entries:session.ledger.entries.filter(row=>!deletes.hidden.has(row.id))}:session.ledger,[session.ledger,deletes.hidden]);
+  return <DeleteProvider value={deletes.remove}><Theme.Provider value={c}><LedgerCovered.Provider value={session.covered}><StatusBar style={c===dark?'light':'dark'}/>
     <SafeAreaView edges={['top','left','right']} style={{flex:1,backgroundColor:c.bg}}>
       {session.stage!=='active'?<Auth session={session} reset={resetPin} setReset={setResetPin}/>:<View style={{flex:1,flexDirection:'row'}}>
         {wide&&<Sidebar active={actual} go={go} demo={session.isDemo}/>}
@@ -192,10 +195,10 @@ function App(){
             {exportError&&<Notice>{exportError}</Notice>}
             {session.loadError?<Notice onRetry={()=>void refresh()}>{session.loadError}</Notice>:!ledger?<Busy/>:<>
               {actual==='home'&&<Dashboard ledger={ledger} client={session.client} openEntry={openEntry} onActions={id=>openEntry(id,true)}
-                onSwipeAction={swipeAction} onDeleted={()=>void session.reload()} viewAll={()=>go('transactions')} add={add}/>}
+                onSwipeAction={swipeAction} viewAll={()=>go('transactions')} add={add}/>}
               {actual==='accounts'&&<Accounts ledger={ledger} client={session.client} masked={session.settings.mask} refresh={session.reload} first={first} showHeading={!wide}
                 transfer={source=>setOverlay({type:'entry',initial:'transfer',source})}/>}
-              {actual==='transactions'&&<Transactions ledger={ledger} client={session.client} onDeleted={()=>void session.reload()} openEntry={openEntry} onActions={id=>openEntry(id,true)} add={add}
+              {actual==='transactions'&&<Transactions ledger={ledger} client={session.client} openEntry={openEntry} onActions={id=>openEntry(id,true)} add={add}
                 onSwipeAction={swipeAction}
                 onExport={filters=>{setExportError('');void doExport(filters).catch(error=>setExportError(errorText(error)));}}/>}
               {actual==='settings'&&<Settings session={session} ledger={ledger} onExport={doExport}/>}
@@ -208,11 +211,11 @@ function App(){
             onSaved={(entry,updated)=>{void session.reload();toast(updated?'Transaction updated':'Transaction logged successfully');setOverlay(updated?{type:'receipt',id:entry.id}:{type:'saved',entry});}}
             onStale={id=>{void session.reload();openEntry(id);}}/>}
           {ledger&&overlay?.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} client={session.client} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}
-            onEdit={entry=>setOverlay({type:'entry',entry})} onNotes={()=>setOverlay({type:'receipt',id:overlay.entry.id,start:'notes'})} onDeleted={()=>void session.reload()}/>}
+            onEdit={entry=>setOverlay({type:'entry',entry})} onNotes={()=>setOverlay({type:'receipt',id:overlay.entry.id,start:'notes'})}/>}
           {ledger&&overlay?.type==='receipt'&&<Receipt key={overlay.id+(overlay.start??'')} id={overlay.id} actions={overlay.actions} confirmDelete={overlay.confirmDelete} start={overlay.start} client={session.client} ledger={ledger}
             navigation={!wide?<BottomBar active={actual} go={next=>{setOverlay(null);go(next);}} add={add} disabled={!!session.loadError}/>:undefined}
             onClose={()=>setOverlay(null)} onEdit={entry=>setOverlay({type:'entry',entry})} onNoteSaved={()=>void session.reload()}
-            onDelete={()=>{setOverlay(null);void session.reload();}}/>}
+            onDelete={()=>setOverlay(null)}/>}
           <EdgeBack onBack={goBack} enabled={!wide&&!overlay&&!session.covered&&(tab!=='home'||history.current.length>0)}/>
         </View>
       </View>}
@@ -221,5 +224,5 @@ function App(){
         <ShieldCheck size={34} color={c.accent}/><T weight="display" size={22}>Ledgerbook</T>
       </View>}
     </SafeAreaView>
-  </LedgerCovered.Provider></Theme.Provider>;
+  </LedgerCovered.Provider></Theme.Provider></DeleteProvider>;
 }

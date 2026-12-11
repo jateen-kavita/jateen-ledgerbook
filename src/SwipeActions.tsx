@@ -4,6 +4,7 @@ import * as Haptics from 'expo-haptics';
 import {Download,Edit3,Share2,StickyNote,Trash2} from 'lucide-react-native';
 import {T,editColor,useTheme} from './ui';
 import {QuickReceiptAction} from './Receipt';
+import {useDeleteWithUndo} from './pendingDeletes';
 import type {LedgerClient} from './client';
 import {transactionRowKey,type Ledger,type TransactionRow} from '../shared/ledger';
 
@@ -123,18 +124,23 @@ export function SwipeRow({children,open,onOpen,onClose,onAction,hasNote,disabled
 }
 
 /** Swipe state for a list of transaction rows: one open row at a time, plus in-place Share/Download/Delete. */
-export function useSwipeRows({ledger,client,onSwipeAction,onDeleted}:{ledger:Ledger;client:LedgerClient;onSwipeAction:(id:string,action:'notes'|'edit')=>void;onDeleted:()=>void}) {
+export function useSwipeRows({ledger,client,onSwipeAction}:{ledger:Ledger;client:LedgerClient;onSwipeAction:(id:string,action:'notes'|'edit')=>void}) {
+  const remove=useDeleteWithUndo();
   const [swiped,setSwiped]=useState<string|null>(null);
-  const [quick,setQuick]=useState<{id:string;action:'share'|'download'|'delete'}|null>(null);
+  const [quick,setQuick]=useState<{id:string;action:'share'|'download'}|null>(null);
   const quickEntry=quick?ledger.entries.find(row=>row.id===quick.id):undefined;
   const wrap=(row:TransactionRow,children:React.ReactNode)=>{
     const key=transactionRowKey(row);
     return <SwipeRow key={key} open={swiped===key} onOpen={()=>setSwiped(key)} onClose={()=>setSwiped(current=>current===key?null:current)}
-      hasNote={!!row.note} onAction={action=>action==='notes'||action==='edit'?onSwipeAction(row.id,action):setQuick({id:row.id,action})}>
+      hasNote={!!row.note} onAction={action=>{
+        if(action==='notes'||action==='edit')onSwipeAction(row.id,action);
+        else if(action==='delete'){const entry=ledger.entries.find(item=>item.id===row.id);if(entry)remove(entry);}
+        else setQuick({id:row.id,action});
+      }}>
       {children}
     </SwipeRow>;
   };
   const popup=quick&&quickEntry?<QuickReceiptAction key={quick.id+quick.action} entry={quickEntry} ledger={ledger} client={client} action={quick.action}
-    onDone={()=>setQuick(null)} onDeleted={onDeleted}/>:null;
+    onDone={()=>setQuick(null)}/>:null;
   return {wrap,popup};
 }

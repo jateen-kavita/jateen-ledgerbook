@@ -2,7 +2,7 @@ import {randomUUID,randomBytes} from 'node:crypto';
 import {accountBalance,cardActivity,colors,filterEntries,isCreditCardMethod,maxPaise,summarize,transactionRows,validDate,today,type EntryInput,type Filters} from '../shared/ledger';
 import type {Database,Query} from './db';
 import {digest,session,throttle,verifyPassword,hashPassword,createPrivateUser} from './security';
-import {check,csv,entryInput,id,loadLedger,receipt,RequestError,text,writeAccount,writeEntry} from './records';
+import {check,csv,entryInput,hasAccountOrdering,id,loadLedger,receipt,RequestError,text,writeAccount,writeEntry} from './records';
 
 const headers={'Cache-Control':'no-store'};
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers});
@@ -137,11 +137,13 @@ export function handler(db:Database,{demo=false}:{demo?:boolean}={}) {
             const {list,kind,neighborId,direction}=body;
             id(body.id);
             id(neighborId);
-            check(list==='categories'||list==='methods','Choose a valid preference list.');
-            check(list==='methods'||kind==='debit'||kind==='credit','Choose a category type.');
+            check(list==='categories'||list==='methods'||list==='accounts','Choose a valid preference list.');
+            check(list!=='categories'||kind==='debit'||kind==='credit','Choose a category type.');
             check(direction===-1||direction===1,'Choose a move direction.');
-            const {rows}=await tx.query<{id:string}>(`SELECT id FROM ${list} WHERE owner=$1 AND NOT archived
-              AND ($2::text IS NULL OR kind=$2) ORDER BY ordering,name,id`,[owner,list==='categories'?kind:null]);
+            check(list!=='accounts'||await hasAccountOrdering(tx),'Reordering banks needs the latest database update. Run the database migration and try again.',503);
+            const {rows}=await tx.query<{id:string}>(list==='categories'
+              ?`SELECT id FROM categories WHERE owner=$1 AND NOT archived AND kind=$2 ORDER BY ordering,name,id`
+              :`SELECT id FROM ${list} WHERE owner=$1 AND NOT archived ORDER BY ordering,name,id`,list==='categories'?[owner,kind]:[owner]);
             const ordered=rows.map(row=>row.id);
             const from=ordered.indexOf(body.id), to=ordered.indexOf(neighborId);
             check(from>=0&&to>=0&&to-from===direction,'The list has changed. Reload it and try again.',409);
@@ -194,9 +196,21 @@ export function handler(db:Database,{demo=false}:{demo?:boolean}={}) {
                 VALUES($1,$2,$3,$4,$5,(SELECT COALESCE(MAX(ordering),0)+1 FROM categories WHERE owner=$1 AND kind=$4))`,[...values,colors[Math.floor(Math.random()*colors.length)]]);
             } else {
               check(kind==='bank'||kind==='card'||kind==='cash','Choose a payment type.');
-              await tx.query(`INSERT INTO methods(owner,id,name,kind,ordering)
-                VALUES($1,$2,$3,$4,(SELECT COALESCE(MAX(ordering),0)+1 FROM methods WHERE owner=$1))`,values);
+              // A new credit card can carry its limit, amount already used and billing day in the same step.
+              let card:string|null=null;
+              if(body.card!==undefined&&body.card!==null) {
+                check(typeof body.card==='object','Enter the card details.');
+                const {limit,consumed,billingDay}=body.card as {limit?:unknown;consumed?:unknown;billingDay?:unknown};
+                check(kind==='card'&&isCreditCardMethod({id:'',name,kind,archived:false}),'Card details apply to credit cards only.');
+                check(typeof limit==='number'&&Number.isSafeInteger(limit)&&limit>0&&limit<=maxPaise,'Enter a credit limit greater than zero.');
+                check(typeof consumed==='number'&&Number.isSafeInteger(consumed)&&consumed>=0&&consumed<=maxPaise,'Enter a valid amount already used.');
+                check(billingDay===null||(typeof billingDay==='number'&&Number.isInteger(billingDay)&&billingDay>=1&&billingDay<=31),'Choose a billing day from 1 to 31.');
+                card=JSON.stringify({limit,consumed,billingDay,version:1,activityAtSave:0});
+              }
+              await tx.query(`INSERT INTO methods(owner,id,name,kind,ordering,card)
+                VALUES($1,$2,$3,$4,(SELECT COALESCE(MAX(ordering),0)+1 FROM methods WHERE owner=$1),$5::jsonb)`,[...values,card]);
             }
+            return {ok:true,id:values[1]};
           }
           return {ok:true};
         }

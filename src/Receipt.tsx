@@ -5,9 +5,12 @@ import {LinearGradient} from 'expo-linear-gradient';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import {captureRef} from 'react-native-view-shot';
+import * as Print from 'expo-print';
+import {monthName,statementHtml} from '../shared/statement';
 import {ArrowLeft,BadgeCheck,CalendarDays,CreditCard,Download,Edit3,House,Landmark,ReceiptText,Share2,StickyNote,Tags,Trash2} from 'lucide-react-native';
-import {dateLabel,entryKindLabel,inr,isCreditCardMethod,signedAmount,type Entry,type Filters,type Ledger} from '../shared/ledger';
+import {dateLabel,entryKindLabel,inr,isCreditCardMethod,signedAmount,today,type Entry,type Filters,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
+import {useDeleteWithUndo} from './pendingDeletes';
 import {Busy,Button,Card,FadeIn,FullScreen,IconButton,IconTile,Label,Notice,PressScale,Sheet,T,categoryIcon,editColor,font,paymentColor,s,useReducedMotion,useTheme,useToast} from './ui';
 
 const banner=require('../assets/receipt-banner.png');
@@ -17,6 +20,19 @@ function download(blob:Blob,name:string) {
   const link=document.createElement('a');
   link.href=url;link.download=name;link.click();
   window.setTimeout(()=>URL.revokeObjectURL(url),1500);
+}
+/** Creates the monthly statement PDF and opens the share sheet (or the print dialog on the web). */
+export async function exportStatement(ledger:Ledger,month:string) {
+  const html=statementHtml(ledger,month,today());
+  if(Platform.OS==='web'){await Print.printAsync({html});return;}
+  if(!FileSystem.cacheDirectory||!await Sharing.isAvailableAsync())throw new Error('File sharing is unavailable on this device.');
+  const {uri}=await Print.printToFileAsync({html});
+  const named=FileSystem.cacheDirectory+`Ledgerbook-statement-${month}.pdf`;
+  try {
+    await FileSystem.deleteAsync(named,{idempotent:true});
+    await FileSystem.moveAsync({from:uri,to:named});
+    await Sharing.shareAsync(named,{mimeType:'application/pdf',UTI:'com.adobe.pdf',dialogTitle:`Statement ${monthName(month)}`});
+  } finally {await FileSystem.deleteAsync(named,{idempotent:true}).catch(()=>{});}
 }
 export async function exportCsv(client:LedgerClient, filters:Filters) {
   const params=new URLSearchParams();
@@ -75,17 +91,16 @@ async function shareReceiptImage(entry:Entry,ledger:Ledger,save:boolean,view:Rea
 const deletePrompt=(entry:Entry,ledger:Ledger)=>entry.kind==='settlement'&&ledger.methods.some(method=>method.id===entry.methodId&&isCreditCardMethod(method))
   ?'Delete this repayment and reverse both balance changes?':'Delete this transaction and update the affected balances?';
 /** Runs Share, Download or Delete straight from the Transactions list, without opening the receipt. */
-export function QuickReceiptAction({entry,ledger,client,action,onDone,onDeleted}:{entry:Entry;ledger:Ledger;client:LedgerClient;action:'share'|'download'|'delete';onDone:()=>void;onDeleted:()=>void}) {
+export function QuickReceiptAction({entry,ledger,action,onDone}:{entry:Entry;ledger:Ledger;client?:LedgerClient;action:'share'|'download';onDone:()=>void}) {
   const c=useTheme();
   const view=useRef<React.ComponentRef<typeof View>>(null);
   const toast=useToast();
   const [error,setError]=useState('');
-  const [busy,setBusy]=useState(false);
   const started=useRef(false);
   const done=useRef(onDone);done.current=onDone;
-  // Share/Download: the hidden receipt below renders first, then its image is shared.
+  // The hidden receipt below renders first, then its image is shared.
   useEffect(()=>{
-    if(action==='delete'||started.current)return;
+    if(started.current)return;
     started.current=true;
     const timer=setTimeout(()=>{
       void shareReceiptImage(entry,ledger,action==='download',view)
@@ -94,31 +109,6 @@ export function QuickReceiptAction({entry,ledger,client,action,onDone,onDeleted}
     },Platform.OS==='web'?0:450);
     return ()=>clearTimeout(timer);
   },[]);
-  async function remove() {
-    if(busy)return;
-    setBusy(true);setError('');
-    try{await client.call('entries/'+entry.id,'DELETE',{version:entry.version});toast('Transaction deleted');onDeleted();onDone();}
-    catch(error){
-      setError((error as {status?:number}).status===409?'This entry changed. Refresh and review the latest version before deleting.':errorText(error));
-    }finally{setBusy(false);}
-  }
-  const title=entry.merchant||ledger.categories.find(x=>x.id===entry.categoryId)?.name||entryKindLabel(entry.kind,ledger.methods.find(x=>x.id===entry.methodId));
-  if(action==='delete')return <Sheet title="Delete transaction?" onClose={()=>{if(!busy)onDone();}}>
-    <Card style={{padding:12}}><View style={s.between}>
-      <View style={{flex:1,gap:3}}><T size={15} weight="bold" lines={1}>{title}</T><T size={11} tone="muted" weight="mono">{dateLabel(entry.date,true)} · {entry.reference}</T></View>
-      <T size={16} weight="bold" tone={entry.kind==='credit'||entry.kind==='refund'?'teal':entry.kind==='transfer'?'text':'coral'}>{signedAmount(entry)}</T>
-    </View></Card>
-    <T tone="muted">{deletePrompt(entry,ledger)}</T>
-    {error&&<Notice>{error}</Notice>}
-    <View style={{flexDirection:'row',gap:8}}>
-      <Button disabled={busy} onPress={onDone} style={{flex:1}}>Cancel</Button>
-      <Pressable accessibilityRole="button" disabled={busy} onPress={()=>void remove()}
-        style={({pressed})=>[s.row,{flex:1,gap:7,minHeight:42,justifyContent:'center',borderRadius:10,borderWidth:1,borderColor:c.coral+'80',
-          backgroundColor:c.coral+(pressed?'40':'26'),opacity:busy?.5:1}]}>
-        <Trash2 size={16} color={c.coral}/><T size={13} weight="bold" tone="coral">{busy?'Deleting…':'Delete'}</T>
-      </Pressable>
-    </View>
-  </Sheet>;
   return <>
     {Platform.OS!=='web'&&<View pointerEvents="none" style={{position:'absolute',left:-10000,top:0,width:390}}>
       <View ref={view} collapsable={false} style={{backgroundColor:c.bg,gap:8,padding:8}}>
@@ -279,14 +269,15 @@ function SuccessPop({children}:{children:React.ReactNode}) {
   return <Animated.View style={{gap:8,opacity:value.interpolate({inputRange:[0,.6,1],outputRange:[0,1,1]}),
     transform:[{translateY:value.interpolate({inputRange:[0,1],outputRange:[40,0]})},{scale:value.interpolate({inputRange:[0,1],outputRange:[.94,1]})}]}}>{children}</Animated.View>;
 }
-export function Saved({row,ledger,client,onHome,onReceipt,onEdit,onNotes,onDeleted}:{row:Entry;ledger:Ledger;client:LedgerClient;onHome:()=>void;onReceipt:()=>void;
-  onEdit:(entry:Entry)=>void;onNotes:()=>void;onDeleted:()=>void}){
+export function Saved({row,ledger,client,onHome,onReceipt,onEdit,onNotes}:{row:Entry;ledger:Ledger;client:LedgerClient;onHome:()=>void;onReceipt:()=>void;
+  onEdit:(entry:Entry)=>void;onNotes:()=>void}){
+  const remove=useDeleteWithUndo();
   const c=useTheme();
   const [time,setTime]=useState(10);
   const [paused,setPaused]=useState(false);
-  const [quick,setQuick]=useState<'share'|'download'|'delete'|null>(null);
+  const [quick,setQuick]=useState<'share'|'download'|null>(null);
   const go=useRef(onHome);go.current=onHome;
-  const act=(action:'share'|'download'|'delete')=>{setPaused(true);setQuick(action);};
+  const act=(action:'share'|'download')=>{setPaused(true);setQuick(action);};
   useEffect(()=>{
     if(paused)return;
     const started=Date.now();
@@ -301,9 +292,8 @@ export function Saved({row,ledger,client,onHome,onReceipt,onEdit,onNotes,onDelet
     <SuccessPop><ReceiptArtwork row={row} title="All logged, Jateen!"/></SuccessPop>
     <FadeIn delay={160} style={{gap:8}}><ReceiptDetails row={row} ledger={ledger} privateFields/></FadeIn>
     <FadeIn delay={260}><ShareCards onPick={act}/></FadeIn>
-    <FadeIn delay={320}><ManageButtons hasNote={!!row.note} onNotes={()=>{setPaused(true);onNotes();}} onEdit={()=>{setPaused(true);onEdit(row);}} onDelete={()=>act('delete')}/></FadeIn>
-    {quick&&<QuickReceiptAction key={quick} entry={row} ledger={ledger} client={client} action={quick} onDone={()=>setQuick(null)}
-      onDeleted={()=>{onDeleted();onHome();}}/>}
+    <FadeIn delay={320}><ManageButtons hasNote={!!row.note} onNotes={()=>{setPaused(true);onNotes();}} onEdit={()=>{setPaused(true);onEdit(row);}} onDelete={()=>{remove(row);onHome();}}/></FadeIn>
+    {quick&&<QuickReceiptAction key={quick} entry={row} ledger={ledger} client={client} action={quick} onDone={()=>setQuick(null)}/>}
     <View style={{gap:9,paddingTop:7,marginTop:'auto'}}>
       {!paused&&<View style={[s.row,{justifyContent:'center'}]}>
         <View style={{width:37,height:37,alignItems:'center',justifyContent:'center',borderRadius:20,borderWidth:1,borderColor:c.teal+'70',backgroundColor:c.teal+'24'}}>
@@ -321,8 +311,9 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
   // Share/Download act straight away (no preview step).
-  const [quick,setQuick]=useState<'share'|'download'|'delete'|null>(null);
+  const [quick,setQuick]=useState<'share'|'download'|null>(null);
   const toast=useToast();
+  const removeWithUndo=useDeleteWithUndo();
   const [deleting,setDeleting]=useState(false);
   const [confirm,setConfirm]=useState(confirmDelete);
   const [generation,reload]=useState(0);
@@ -391,7 +382,7 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
       <Button kind="danger" disabled={deleting} onPress={()=>void remove()}>{deleting?'Deleting…':'Delete transaction'}</Button>
       <Button disabled={deleting} onPress={()=>setConfirm(false)}>Cancel</Button>
     </View>
-  </View>:<ManageButtons hasNote={!!entry.note} onNotes={()=>{setNoteError('');setNoteDraft(entry.note);}} onEdit={()=>onEdit(entry)} onDelete={()=>setQuick('delete')}/>);
+  </View>:<ManageButtons hasNote={!!entry.note} onNotes={()=>{setNoteError('');setNoteDraft(entry.note);}} onEdit={()=>onEdit(entry)} onDelete={()=>{removeWithUndo(entry);onDelete();}}/>);
   return <FullScreen onClose={onClose}
     header={!entry?<View style={s.row}><IconButton label="Back" icon={ArrowLeft} onPress={onClose}/>
       <T weight="display" size={21}>Transaction Receipt</T></View>:undefined}
@@ -405,6 +396,6 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
       {!confirm&&<ShareCards onPick={setQuick}/>}
       {!actions&&management}
     </>}
-    {entry&&quick&&<QuickReceiptAction key={quick} entry={entry} ledger={ledger} client={client} action={quick} onDone={()=>setQuick(null)} onDeleted={onDelete}/>}
+    {entry&&quick&&<QuickReceiptAction key={quick} entry={entry} ledger={ledger} client={client} action={quick} onDone={()=>setQuick(null)}/>}
   </FullScreen>;
 }
