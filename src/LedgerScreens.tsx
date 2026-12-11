@@ -1,7 +1,7 @@
 import React,{useState} from 'react';
 import {Pressable,TextInput,View} from 'react-native';
 import {ArrowLeftRight,CalendarDays,ChevronDown,CreditCard,Download,Eye,EyeOff,Info,Landmark,Plus,ReceiptText,Search,Tags} from 'lucide-react-native';
-import {accountBalance,cardActivity,cardConsumed,dateLabel,inr,isCreditCardMethod,kinds,parsePaise,today,transactionRowKey,transactionRows,validDate,type Account,type Filters,type Kind,type Ledger,type Method} from '../shared/ledger';
+import {accountBalance,cardActivity,dayTotals,cardConsumed,dateLabel,inr,isCreditCardMethod,kinds,parsePaise,today,transactionRowKey,transactionRows,validDate,type Account,type Filters,type Kind,type Ledger,type Method,type TransactionRow} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {CashFlow,EntryRow} from './Dashboard';
 import {Button,Card,Chip,DateField,Empty,Field,IconTile,Label,Notice,PageHeading,PaymentMethodRow,Sheet,T,font,paymentColor,s,useMedium,useTheme} from './ui';
@@ -16,6 +16,9 @@ export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:L
   const matches=transactionRows(ledger,filters);
   const groups=new Map<string,typeof matches>();
   for(const row of matches.slice(0,limit)) groups.set(row.date,[...(groups.get(row.date)??[]),row]);
+  // Totals use every matching row for the day, even rows still hidden behind "Load more".
+  const daily=new Map<string,typeof matches>();
+  for(const row of matches) daily.set(row.date,[...(daily.get(row.date)??[]),row]);
   const count=Object.entries(filters).filter(([key,value])=>key!=='search'&&value).length;
   const choices=[
     {label:'Type',field:'kind',items:Object.entries(kinds).filter(([id])=>id!=='settlement').map(([id,name])=>({id,name}))},
@@ -48,8 +51,7 @@ export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:L
       </View>
     </View>
     {[...groups].map(([date,rows])=><View key={date} style={{gap:8}}>
-      <View style={s.between}><T size={12} tone="muted" weight="mono">{dateLabel(date,true)}</T>
-        <T size={11} tone="muted" weight="mono">{rows.length} {rows.length===1?'entry':'entries'}</T></View>
+      <DayHeader date={date} rows={daily.get(date)??rows}/>
       <Card style={{overflow:'hidden'}}>{rows.map((row,i)=><EntryRow key={transactionRowKey(row)} entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
         onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>)}</Card>
     </View>)}
@@ -67,6 +69,24 @@ export function Transactions({ledger,openEntry,onActions,add,onExport}:{ledger:L
       <View style={s.wrap}><Button kind="primary" onPress={()=>{if((draft.start&&!validDate(draft.start))||(draft.end&&!validDate(draft.end))||(draft.start&&draft.end&&draft.start>draft.end)){setError('Choose a valid date range.');return;}setFilters(draft);setLimit(50);setPanel(null);}}>Apply filter</Button>
       {panel==='date'&&<Button onPress={()=>setDraft({...draft,start:'',end:''})}>Clear dates</Button>}</View>
     </Sheet>}
+  </View>;
+}
+function DayPill({label,amount,color}:{label:string;amount:string;color:string}) {
+  return <View accessibilityLabel={`${label} ${amount}`} style={[s.row,{gap:4,paddingHorizontal:8,paddingVertical:3,borderRadius:20,borderWidth:1,borderColor:color+'55',backgroundColor:color+'1F'}]}>
+    <T size={10} weight="medium" style={{color,opacity:.85}}>{label}</T>
+    <T size={12} weight="bold" style={{color}}>{amount}</T>
+  </View>;
+}
+function DayHeader({date,rows}:{date:string;rows:TransactionRow[]}) {
+  const c=useTheme();
+  const {spent,received,count}=dayTotals(rows);
+  return <View style={[s.wrap,{gap:6}]}>
+    <T size={12} weight="mono" style={{color:c.text}}>{dateLabel(date)}</T>
+    <DayPill label="Spent" amount={'−'+inr(spent)} color={c.coral}/>
+    {received>0&&<DayPill label="Credit" amount={'+'+inr(received)} color={c.teal}/>}
+    <View style={{paddingHorizontal:7,paddingVertical:3,borderRadius:20,backgroundColor:c.raised,borderWidth:1,borderColor:c.border}}>
+      <T size={11} tone="muted" weight="mono">{count} {count===1?'entry':'entries'}</T>
+    </View>
   </View>;
 }
 const hiddenBalance='₹ ••••••';

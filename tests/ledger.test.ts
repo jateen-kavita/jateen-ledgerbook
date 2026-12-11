@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import test from 'node:test';
-import {accountBalance,cardActivity,cardConsumed,filterEntries,groupAmountInput,isCreditCardMethod,parsePaise,rangeFor,summarize,today,transactionRows,validDate,type Entry,type EntryInput,type Ledger,type TransactionRow} from '../shared/ledger';
+import {accountBalance,cardActivity,cardConsumed,dayTotals,filterEntries,groupAmountInput,isCreditCardMethod,parsePaise,rangeFor,summarize,today,transactionRows,validDate,type Entry,type EntryInput,type Ledger,type TransactionRow} from '../shared/ledger';
 import {handler} from '../server/handler';
 import {localDatabase} from '../server/local-db';
 import {createPrivateUser} from '../server/security';
@@ -154,4 +154,12 @@ test('Private API reconciles balances, guards edits and isolates sessions',async
   assert.equal(restored.entries.length,4);
   await request('auth/sign-out','POST',{},recovered.access);
   await request('ledger','GET',undefined,recovered.access,401);
+});
+test('Day totals show spending, hide empty credit and skip CC repayment postings',()=>{
+  const base={amount:0,date:'2026-12-10',accountId:'a',destinationId:null,categoryId:null,methodId:null,merchant:'',note:'',refundId:null,reference:'',version:1,created:''};
+  const row=(id:string,kind:TransactionRow['kind'],amount:number,extra:Partial<TransactionRow>={}):TransactionRow=>({...base,id,kind,amount,...extra});
+  const spendOnly=[row('1','debit',25000),row('2','debit',1050),row('3','transfer',90000)];
+  assert.deepEqual(dayTotals(spendOnly),{spent:26050,received:0,count:3});
+  const mixed=[...spendOnly,row('4','credit',500000),row('5','debit',300000,{repaymentSide:'bank'}),row('5','credit',300000,{repaymentSide:'card'})];
+  assert.deepEqual(dayTotals(mixed),{spent:26050,received:500000,count:6});
 });

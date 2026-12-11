@@ -86,6 +86,12 @@ export function summarize(entries:TransactionRow[]) {
   }
   return {income,gross,refunds,spending:gross-refunds,net:income-gross+refunds,categories};
 }
+// Per-day header totals on the Transactions page. CC repayment postings are
+// internal moves, so they are left out just like in summarize().
+export function dayTotals(rows:TransactionRow[]) {
+  const {income,gross}=summarize(rows);
+  return {spent:gross,received:income,count:rows.length};
+}
 export function accountBalance(account:Account, entries:Entry[], end = today()) {
   let balance=account.opening;
   let review=0;
