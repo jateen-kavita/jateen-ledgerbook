@@ -86,7 +86,7 @@ async function webImage(row:Entry,pairs:[string,string][]) {
   ctx.font='600 23px Geist, sans-serif';ctx.fillText('JATEEN’S LEDGERBOOK',40,57);
   ctx.textAlign='right';ctx.fillStyle='#F3EFEA';ctx.font='20px GeistMono, monospace';ctx.fillText(row.reference,700,57);
   ctx.textAlign='left';
-  ctx.fillStyle='#F3EFEA';ctx.font='bold 35px SpaceBold, sans-serif';ctx.fillText('Transaction receipt',40,114);
+  ctx.fillStyle='#F3EFEA';ctx.font='bold 35px SpaceBold, sans-serif';ctx.fillText('Transaction Receipt',40,114);
   ctx.fillStyle=row.kind==='credit'||row.kind==='refund'?'#6FD7D2':'#FFB596';ctx.font='bold 55px SpaceBold, sans-serif';
   ctx.fillText(signedAmount(row),40,191);
   rows.forEach(([label,value],i)=>{
@@ -300,15 +300,15 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
   </View>);
   return <FullScreen onClose={sharePreview?()=>setSharePreview(null):onClose}
     header={(!entry||sharePreview)?<View style={s.row}><IconButton label="Back" icon={ArrowLeft} onPress={()=>sharePreview?setSharePreview(null):onClose()}/>
-      <T weight="display" size={21}>{sharePreview?'Receipt share preview':'Transaction receipt'}</T></View>:undefined}
+      <T weight="display" size={21}>{sharePreview?'Receipt share preview':'Transaction Receipt'}</T></View>:undefined}
     footer={!sharePreview?navigation:undefined}>
     {loading&&<Busy/>}
     {error&&<Notice onRetry={!entry?()=>reload(generation+1):undefined}>{error}</Notice>}
     {entry&&<>
       {!!actions&&!sharePreview&&management}
-      {!sharePreview&&<ReceiptArtwork title="Transaction receipt" row={entry} close={onClose} showReference/>}
+      {!sharePreview&&<ReceiptArtwork title="Transaction Receipt" row={entry} close={onClose} showReference/>}
       <View ref={exportCard} collapsable={false} style={{backgroundColor:c.bg,gap:8,padding:sharePreview?8:0}}>
-        {sharePreview&&<ReceiptArtwork title="Transaction receipt" row={entry} showReference/>}
+        {sharePreview&&<ReceiptArtwork title="Transaction Receipt" row={entry} showReference/>}
         <ReceiptDetails row={entry} ledger={ledger} privateFields={!sharePreview} includeNote={sharePreview!=='share'}/>
       </View>
       {sharePreview?<><T size={12} tone="muted">{sharePreview==='download'?'Saved notes appear in the downloaded image. Account suffixes are hidden.':'Notes and account suffixes are hidden.'}</T>
