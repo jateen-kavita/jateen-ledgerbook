@@ -7,7 +7,7 @@ import {captureRef} from 'react-native-view-shot';
 import {ArrowLeft,BadgeCheck,CalendarDays,CreditCard,Download,Edit3,House,Landmark,ReceiptText,Share2,StickyNote,Tags,Trash2} from 'lucide-react-native';
 import {dateLabel,entryKindLabel,inr,isCreditCardMethod,signedAmount,type Entry,type Filters,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
-import {Busy,Button,Card,FullScreen,IconButton,IconTile,Label,Notice,T,categoryIcon,editColor,font,paymentColor,s,useTheme} from './ui';
+import {Busy,Button,Card,FullScreen,IconButton,IconTile,Label,Notice,Sheet,T,categoryIcon,editColor,font,paymentColor,s,useTheme} from './ui';
 
 const banner=require('../assets/receipt-banner.png');
 const seal=require('../assets/rupee.png');
@@ -52,6 +52,86 @@ function details(row:Entry,ledger:Ledger,privateFields=false,includeNote=private
     ['Original expense',row.refundId?ledger.entries.find(x=>x.id===row.refundId)?.reference:undefined],
     ['Note',includeNote?row.note:undefined]
   ].filter((pair):pair is [string,string]=>!!pair[1]);
+}
+async function shareReceiptImage(entry:Entry,ledger:Ledger,save:boolean,view:React.RefObject<React.ComponentRef<typeof View>|null>) {
+  let uri:string|undefined;
+  try {
+    const name=entry.reference+'.png';
+    if(Platform.OS==='web'){
+      const blob=await webImage(entry,details(entry,ledger,false,save));
+      const file=new File([blob],name,{type:'image/png'});
+      if(!save&&navigator.canShare?.({files:[file]}))await navigator.share({files:[file],title:'Ledgerbook receipt'});
+      else download(blob,name);
+      return;
+    }
+    if(!await Sharing.isAvailableAsync())throw new Error('Image sharing is unavailable on this device.');
+    uri=await captureRef(view,{format:'png',quality:1,result:'tmpfile'});
+    await Sharing.shareAsync(uri,{mimeType:'image/png',UTI:'public.png',dialogTitle:save?'Save receipt image':'Share receipt'});
+  } finally {
+    if(uri)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
+  }
+}
+const deletePrompt=(entry:Entry,ledger:Ledger)=>entry.kind==='settlement'&&ledger.methods.some(method=>method.id===entry.methodId&&isCreditCardMethod(method))
+  ?'Delete this repayment and reverse both balance changes?':'Delete this transaction and update the affected balances?';
+/** Runs Share, Download or Delete straight from the Transactions list, without opening the receipt. */
+export function QuickReceiptAction({entry,ledger,client,action,onDone,onDeleted}:{entry:Entry;ledger:Ledger;client:LedgerClient;action:'share'|'download'|'delete';onDone:()=>void;onDeleted:()=>void}) {
+  const c=useTheme();
+  const view=useRef<React.ComponentRef<typeof View>>(null);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const started=useRef(false);
+  const done=useRef(onDone);done.current=onDone;
+  // Share/Download: the hidden receipt below renders first, then its image is shared.
+  useEffect(()=>{
+    if(action==='delete'||started.current)return;
+    started.current=true;
+    const timer=setTimeout(()=>{
+      void shareReceiptImage(entry,ledger,action==='download',view)
+        .then(()=>done.current())
+        .catch(error=>{if(error instanceof Error&&error.name==='AbortError')done.current();else setError(errorText(error));});
+    },Platform.OS==='web'?0:450);
+    return ()=>clearTimeout(timer);
+  },[]);
+  async function remove() {
+    if(busy)return;
+    setBusy(true);setError('');
+    try{await client.call('entries/'+entry.id,'DELETE',{version:entry.version});onDeleted();onDone();}
+    catch(error){
+      setError((error as {status?:number}).status===409?'This entry changed. Refresh and review the latest version before deleting.':errorText(error));
+    }finally{setBusy(false);}
+  }
+  const title=entry.merchant||ledger.categories.find(x=>x.id===entry.categoryId)?.name||entryKindLabel(entry.kind,ledger.methods.find(x=>x.id===entry.methodId));
+  if(action==='delete')return <Sheet title="Delete transaction?" onClose={()=>{if(!busy)onDone();}}>
+    <Card style={{padding:12}}><View style={s.between}>
+      <View style={{flex:1,gap:3}}><T size={15} weight="bold" lines={1}>{title}</T><T size={11} tone="muted" weight="mono">{dateLabel(entry.date,true)} · {entry.reference}</T></View>
+      <T size={16} weight="bold" tone={entry.kind==='credit'||entry.kind==='refund'?'teal':entry.kind==='transfer'?'text':'coral'}>{signedAmount(entry)}</T>
+    </View></Card>
+    <T tone="muted">{deletePrompt(entry,ledger)}</T>
+    {error&&<Notice>{error}</Notice>}
+    <View style={{flexDirection:'row',gap:8}}>
+      <Button disabled={busy} onPress={onDone} style={{flex:1}}>Cancel</Button>
+      <Pressable accessibilityRole="button" disabled={busy} onPress={()=>void remove()}
+        style={({pressed})=>[s.row,{flex:1,gap:7,minHeight:42,justifyContent:'center',borderRadius:10,borderWidth:1,borderColor:c.coral+'80',
+          backgroundColor:c.coral+(pressed?'40':'26'),opacity:busy?.5:1}]}>
+        <Trash2 size={16} color={c.coral}/><T size={13} weight="bold" tone="coral">{busy?'Deleting…':'Delete'}</T>
+      </Pressable>
+    </View>
+  </Sheet>;
+  return <>
+    {Platform.OS!=='web'&&<View pointerEvents="none" style={{position:'absolute',left:-10000,top:0,width:390}}>
+      <View ref={view} collapsable={false} style={{backgroundColor:c.bg,gap:8,padding:8}}>
+        <ReceiptArtwork title="Transaction Receipt" row={entry} showReference/>
+        <ReceiptDetails row={entry} ledger={ledger} privateFields={false} includeNote={action==='download'}/>
+      </View>
+    </View>}
+    {error?<Sheet title={action==='share'?'Couldn’t share':'Couldn’t download'} onClose={onDone}><Notice>{error}</Notice><Button onPress={onDone}>Close</Button></Sheet>
+      :<View pointerEvents="none" style={{position:'absolute',left:0,right:0,bottom:96,alignItems:'center'}}>
+        <View style={[s.row,{gap:8,paddingHorizontal:14,paddingVertical:9,borderRadius:20,borderWidth:1,borderColor:c.border,backgroundColor:c.raised}]}>
+          {action==='share'?<Share2 size={15} color={c.accent}/>:<Download size={15} color={c.teal}/>}
+          <T size={12} weight="medium">Preparing receipt image…</T>
+        </View>
+      </View>}
+  </>;
 }
 function wrapReceiptNote(ctx:CanvasRenderingContext2D,note:string,width:number) {
   return note.split(/\r?\n/).flatMap(paragraph=>{
@@ -238,23 +318,11 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
   async function share(save:boolean) {
     if(!entry||sharing)return;
     setSharing(true);setError('');
-    let uri:string|undefined;
     try {
-      const name=entry.reference+'.png';
-      if(Platform.OS==='web'){
-        const blob=await webImage(entry,details(entry,ledger,false,save));
-        const file=new File([blob],name,{type:'image/png'});
-        if(!save&&navigator.canShare?.({files:[file]}))await navigator.share({files:[file],title:'Ledgerbook receipt'});
-        else download(blob,name);
-        return;
-      }
-      if(!await Sharing.isAvailableAsync())throw new Error('Image sharing is unavailable on this device.');
-      uri=await captureRef(exportCard,{format:'png',quality:1,result:'tmpfile'});
-      await Sharing.shareAsync(uri,{mimeType:'image/png',UTI:'public.png',dialogTitle:save?'Save receipt image':'Share receipt'});
+      await shareReceiptImage(entry,ledger,save,exportCard);
     } catch(error) {
       if(!(error instanceof Error&&error.name==='AbortError'))setError(errorText(error));
     } finally {
-      if(uri)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
       setSharing(false);
     }
   }
@@ -280,8 +348,7 @@ export function Receipt({id,client,ledger,onClose,onEdit,onDelete,onNoteSaved,na
     </FullScreen>;
   }
   const management=entry&&(confirm?<View style={{gap:8}}>
-    <T tone="muted">{entry.kind==='settlement'&&ledger.methods.some(method=>method.id===entry.methodId&&isCreditCardMethod(method))
-      ?'Delete this repayment and reverse both balance changes?':'Delete this transaction and update the affected balances?'}</T>
+    <T tone="muted">{deletePrompt(entry,ledger)}</T>
     <View style={s.wrap}>
       <Button kind="danger" disabled={deleting} onPress={()=>void remove()}>{deleting?'Deleting…':'Delete transaction'}</Button>
       <Button disabled={deleting} onPress={()=>setConfirm(false)}>Cancel</Button>

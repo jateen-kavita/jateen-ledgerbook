@@ -156,12 +156,10 @@ export default function App(){
                 deleteEntry={id=>setOverlay({type:'receipt',id,actions:true,confirmDelete:true})} viewAll={()=>go('transactions')} add={add}/>}
               {actual==='accounts'&&<Accounts ledger={ledger} client={session.client} masked={session.settings.mask} refresh={session.reload} first={first} showHeading={!wide}
                 transfer={source=>setOverlay({type:'entry',initial:'transfer',source})}/>}
-              {actual==='transactions'&&<Transactions ledger={ledger} openEntry={openEntry} onActions={id=>openEntry(id,true)} add={add}
+              {actual==='transactions'&&<Transactions ledger={ledger} client={session.client} onDeleted={()=>void session.reload()} openEntry={openEntry} onActions={id=>openEntry(id,true)} add={add}
                 onSwipeAction={(id,action)=>{
                   if(action==='edit'){const entry=ledger.entries.find(row=>row.id===id);if(entry)setOverlay({type:'entry',entry});}
-                  else if(action==='delete')setOverlay({type:'receipt',id,actions:true,confirmDelete:true});
-                  else if(action==='notes')setOverlay({type:'receipt',id,start:'notes'});
-                  else openEntry(id);
+                  else setOverlay({type:'receipt',id,start:'notes'});
                 }}
                 onExport={filters=>{setExportError('');void doExport(filters).catch(error=>setExportError(errorText(error)));}}/>}
               {actual==='settings'&&<Settings session={session} ledger={ledger} onExport={doExport}/>}
