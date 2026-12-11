@@ -19,7 +19,6 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
   const [limit,setLimit]=useState(50);
   const swipe=useSwipeRows({ledger,client,onSwipeAction});
   const [statement,setStatement]=useState(false);
-  const [view,setView]=useState<'list'|'calendar'>('list');
   const [month,setMonth]=useState(()=>today().slice(0,7));
   const [picked,setPicked]=useState(()=>today());
   const matches=transactionRows(ledger,filters);
@@ -42,7 +41,8 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
         <Search size={17} color={c.muted}/><TextInput accessibilityLabel="Search transactions" value={filters.search??''} onChangeText={search=>{setLimit(50);setFilters({...filters,search});}}
           placeholder="Search Swiggy, card, or notes…" placeholderTextColor={c.dim} style={{flex:1,color:c.text,fontFamily:font.regular,fontSize:14,minHeight:42}}/>
     </View>
-    <View style={s.row}><Segments rounded value={view} onChange={setView} items={[{key:'list',label:'List',color:c.accent},{key:'calendar',label:'Calendar',color:c.accent}]}/></View>
+    <ViewSwitch
+      top={<>
     <View style={{gap:6}}>
       <View style={[s.wrap,{gap:4}]}>
         <Chip label="Date" selected={!!(filters.start||filters.end)} icon={CalendarDays} onPress={()=>open('date')}/>
@@ -62,16 +62,16 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
         <Button kind="ghost" style={exportStyle} icon={FileText} onPress={()=>setStatement(true)}>Export PDF</Button>
       </View>
     </View>
-    <Pane active={view==='calendar'} from={28}><CalendarMonth month={month} setMonth={setMonth} picked={picked} pick={setPicked} daily={daily}>
+      </>}
+      calendar={<CalendarMonth month={month} setMonth={setMonth} picked={picked} pick={setPicked} daily={daily}>
       {(daily.get(picked)??[]).length?<FadeIn key={picked} offset={8} duration={220} style={{gap:8}}>
         <DayHeader date={picked} rows={daily.get(picked)??[]}/>
         <Card style={{overflow:'hidden'}}>{(daily.get(picked)??[]).map((row,i,rows)=>swipe.wrap(row,<EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
           onPress={()=>openEntry(row.id)} onLongPress={()=>onActions(row.id)}/>))}</Card>
       </FadeIn>:<Card><Empty icon={CalendarDays} title={`Nothing on ${dateLabel(picked)}`} detail="Tap another day, or add a transaction."
         action={<Button onPress={add}>Add a transaction</Button>}/></Card>}
-    </CalendarMonth></Pane>
-    {/* Re-keyed on every search or filter change so the new results fade in. */}
-    <Pane active={view==='list'} from={-28}><FadeIn key={JSON.stringify(filters)} offset={8} duration={220} style={{gap:15}}>
+    </CalendarMonth>}
+      list={<FadeIn key={JSON.stringify(filters)} offset={8} duration={220} style={{gap:15}}>
     {[...groups].map(([date,rows],index)=><FadeIn key={date} delay={stagger(index,40)} offset={10} duration={240} style={{gap:8}}>
       <DayHeader date={date} rows={daily.get(date)??rows}/>
       <Card style={{overflow:'hidden'}}>{rows.map((row,i)=>swipe.wrap(row,<EntryRow entry={row} ledger={ledger} showDate={false} last={i===rows.length-1}
@@ -81,7 +81,7 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
     {!matches.length&&<Card><Empty icon={ReceiptText} title={ledger.entries.length?'No matching transactions':'No transactions yet'}
       detail={ledger.entries.length?'Try a different search or remove a filter.':'Add a debit, credit, or transfer to begin.'}
       action={<Button onPress={ledger.entries.length?()=>setFilters({}):add}>{ledger.entries.length?'Clear search and filters':'Add a transaction'}</Button>}/></Card>}
-    </FadeIn></Pane>
+    </FadeIn>}/>
     {swipe.popup}
     {statement&&<StatementSheet ledger={ledger} close={()=>setStatement(false)}/>}
     {panel&&<Sheet title={choices.find(choice=>choice.field===panel)?.label??'Date range'} onClose={()=>setPanel(null)}>
@@ -97,24 +97,49 @@ export function Transactions({ledger,client,openEntry,onActions,add,onExport,onS
   </View>;
 }
 /**
+ * The List / Calendar switch owns its own state, so tapping it re-renders only the pill and the
+ * two panes. The list rows and calendar cells arrive as ready-made elements and are not redrawn,
+ * which keeps the slide smooth in both directions.
+ */
+function ViewSwitch({top,list,calendar}:{top:React.ReactNode;list:React.ReactNode;calendar:React.ReactNode}) {
+  const c=useTheme();
+  const [view,setView]=useState<'list'|'calendar'>('list');
+  return <>
+    <View style={s.row}><Segments rounded value={view} onChange={setView} items={[{key:'list',label:'List',color:c.accent},{key:'calendar',label:'Calendar',color:c.accent}]}/></View>
+    {top}
+    <View>
+      <Pane active={view==='list'} from={-24}>{list}</Pane>
+      <Pane active={view==='calendar'} from={24} prebuild>{calendar}</Pane>
+    </View>
+  </>;
+}
+/**
  * One of the List / Calendar views. It is built the first time it is shown and then kept, so
  * switching back and forth only slides and fades (on the native thread) instead of rebuilding.
  */
-function Pane({active,from,children}:{active:boolean;from:number;children:React.ReactNode}) {
+function Pane({active,from,prebuild=false,children}:{active:boolean;from:number;prebuild?:boolean;children:React.ReactNode}) {
   const reduced=useReducedMotion();
   const [built,setBuilt]=useState(active);
   const value=useRef(new Animated.Value(1)).current;
+  // Build a hidden pane quietly once the screen has settled, so even the first switch is instant.
+  useEffect(()=>{
+    if(!prebuild||built)return;
+    const timer=setTimeout(()=>setBuilt(true),450);
+    return ()=>clearTimeout(timer);
+  },[]);
   useEffect(()=>{
     if(!active)return;
     setBuilt(true);
     if(reduced){value.setValue(1);return;}
     value.setValue(0);
-    const run=Animated.timing(value,{toValue:1,duration:260,easing:Easing.out(Easing.cubic),useNativeDriver:nativeDriver});
+    const run=Animated.timing(value,{toValue:1,duration:240,easing:Easing.out(Easing.cubic),useNativeDriver:nativeDriver});
     run.start();
     return ()=>run.stop();
   },[active]);
   if(!built&&!active)return null;
-  return <Animated.View style={{display:active?'flex':'none',gap:15,opacity:value,
+  // Hidden panes stay laid out (just zero height), so showing one again doesn't re-lay-out every row.
+  return <Animated.View pointerEvents={active?'auto':'none'} aria-hidden={!active} style={{gap:15,opacity:value,
+    ...(active?null:{height:0,overflow:'hidden'}),
     transform:[{translateX:value.interpolate({inputRange:[0,1],outputRange:[from,0]})}]}}>{children}</Animated.View>;
 }
 /** Short amount for a calendar cell: 849, 1.2k, 45k, 1.5L. */
