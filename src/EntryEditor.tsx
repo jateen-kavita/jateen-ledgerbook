@@ -177,7 +177,7 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,draft,on
     <FadeIn key={selectableKind} offset={14} duration={260} style={{gap:7}}>
         {(kind==='debit'||kind==='refund')&&<View style={{gap:7}}>
           <Label>Payment method</Label>
-          <PaymentMethodRow methods={activeMethods} value={method} onChange={chooseMethod}/>
+          <PaymentMethodRow methods={activeMethods} value={method} onChange={chooseMethod} tinted={false}/>
         </View>}
         {kind!=='transfer'&&<View style={{gap:7}}><Label>{selectableKind==='credit'?'Credit type':'Category'}</Label><View style={[s.wrap,{gap:5}]}>
           {(selectableKind==='credit'?ledger.categories.filter(x=>(!x.archived||x.id===entry?.categoryId)&&x.kind==='credit'):activeCategories).map(x=>
@@ -188,7 +188,7 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,draft,on
         </View></View>}
         {kind==='settlement'&&<View style={{gap:7}}>
           <Label>Credit card</Label>
-          {repayCards.length?<PaymentMethodRow methods={repayCards} label="Credit card to repay" value={repayCard} onChange={id=>{if(!editLocked)setRepayCard(id);}}/>
+          {repayCards.length?<PaymentMethodRow methods={repayCards} label="Credit card to repay" value={repayCard} onChange={id=>{if(!editLocked)setRepayCard(id);}} tinted={false}/>
             :<T size={12} tone="muted">Add a credit card payment method in Settings.</T>}
         </View>}
         {bankShown&&<View style={{gap:7}}><Label>{kind==='transfer'?'From bank':kind==='refund'?'Receiving bank':'Bank A/C'}</Label><View style={s.wrap}>
