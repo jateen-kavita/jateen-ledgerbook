@@ -217,14 +217,14 @@ export function Chip({label,selected,onPress,icon:Icon,color,tinted=false,single
     <T size={12} lines={singleLine?1:undefined} style={colored?{color:accent}:undefined} tone="muted" weight={selected&&tinted?'bold':'medium'}>{label}</T>
   </PressScale>;
 }
-export function PaymentMethodRow({methods,value,onChange,label='Payment methods',includeAll=false}:{
-  methods:Method[];value:string;onChange:(id:string)=>void;label?:string;includeAll?:boolean;
+export function PaymentMethodRow({methods,value,onChange,label='Payment methods',includeAll=false,tinted=true}:{
+  methods:Method[];value:string;onChange:(id:string)=>void;label?:string;includeAll?:boolean;tinted?:boolean;
 }) {
   const c=useTheme();
   return <ScrollView horizontal accessibilityLabel={label} keyboardShouldPersistTaps="handled" style={{width:'100%'}}
     contentContainerStyle={{alignItems:'center',gap:6,paddingBottom:3}}>
     {includeAll&&<Chip label="All" singleLine selected={!value} onPress={()=>onChange('')}/>}
-    {methods.map(method=><Chip key={method.id} label={method.name} color={paymentColor(method.name,c)} tinted singleLine
+    {methods.map(method=><Chip key={method.id} label={method.name} color={paymentColor(method.name,c)} tinted={tinted} singleLine
       selected={method.id===value} onPress={()=>onChange(method.id)}/>)}
   </ScrollView>;
 }
