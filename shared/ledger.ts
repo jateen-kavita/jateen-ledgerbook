@@ -51,7 +51,7 @@ function integerWords(value:number):string {
     const remainder=value%size;
     const prefix=integerWords(Math.floor(value/size))+' '+name;
     if(!remainder)return prefix;
-    return prefix+(remainder<100?' and ':' ')+integerWords(remainder);
+    return prefix+(size===100?' and ':' ')+integerWords(remainder);
   }
   if(value<20)return smallNumbers[value];
   const ones=value%10;
@@ -63,7 +63,7 @@ export function amountInWords(paise:number) {
   const rupeeText=integerWords(rupees)+(rupees===1?' rupee':' rupees');
   const paiseText=integerWords(remainingPaise)+(remainingPaise===1?' paisa':' paise');
   const amount=remainingPaise===0?rupeeText:rupees===0?paiseText:rupeeText+' and '+paiseText;
-  return amount+' only';
+  return (amount+' only').replace(/\b[a-z]/g,letter=>letter.toUpperCase());
 }
 export const periods = ['This Month','This Quarter','Last 6 Months','This Year','Custom'] as const;
 export type Period = typeof periods[number];

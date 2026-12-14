@@ -20,13 +20,14 @@ test('Rupee amounts and Kolkata date boundaries',()=>{
   assert.deepEqual(rangeFor('This Quarter','2027-01-01'),{start:'2027-01-01',end:'2027-01-01'});
   assert.deepEqual(rangeFor('Last 6 Months','2027-01-01'),{start:'2026-08-01',end:'2027-01-01'});
 });
-test('Amount words use Indian place values and preserve paise',()=>{
-  assert.equal(amountInWords(54200),'five hundred and forty two rupees only');
-  assert.equal(amountInWords(10723900),'one lakh seven thousand two hundred and thirty nine rupees only');
-  assert.equal(amountInWords(1234567890),'one crore twenty three lakh forty five thousand six hundred and seventy eight rupees and ninety paise only');
-  assert.equal(amountInWords(101),'one rupee and one paisa only');
-  assert.equal(amountInWords(50),'fifty paise only');
-  assert.equal(amountInWords(0),'zero rupees only');
+test('Amount words use title case, Indian place values and preserve paise',()=>{
+  assert.equal(amountInWords(504200),'Five Thousand Forty Two Rupees Only');
+  assert.equal(amountInWords(54200),'Five Hundred And Forty Two Rupees Only');
+  assert.equal(amountInWords(10723900),'One Lakh Seven Thousand Two Hundred And Thirty Nine Rupees Only');
+  assert.equal(amountInWords(1234567890),'One Crore Twenty Three Lakh Forty Five Thousand Six Hundred And Seventy Eight Rupees And Ninety Paise Only');
+  assert.equal(amountInWords(101),'One Rupee And One Paisa Only');
+  assert.equal(amountInWords(50),'Fifty Paise Only');
+  assert.equal(amountInWords(0),'Zero Rupees Only');
 });
 test('Private API reconciles balances, guards edits and isolates sessions',async()=>{
   const db=await localDatabase();
