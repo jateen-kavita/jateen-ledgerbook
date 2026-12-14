@@ -5,6 +5,7 @@ import Constants,{ExecutionEnvironment} from 'expo-constants';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as ScreenCapture from 'expo-screen-capture';
 import {browserDemo,errorText,LedgerClient,origin,setWebDemoStorage,readSecure,type Session,writeSecure} from './client';
+import {clearLedgerSnapshot,readLedgerSnapshot,writeLedgerSnapshot} from './ledgerSnapshot';
 import type {Ledger} from '../shared/ledger';
 
 export type DeviceSettings={theme:'dark'|'light'|'system';mask:boolean;relock:number;biometry:boolean;privacy:boolean;aiSeen?:boolean;sounds?:boolean};
@@ -38,11 +39,12 @@ export async function authenticateBiometric() {
 export function useLedgerSession(){
   const [client]=useState(()=>new LedgerClient());
   const [stage,setStage]=useState<Stage>('initial');
-  const [identity,setIdentity]=useState('');
+  const identity=useRef('');
   const [pin,setPinRecord]=useState<DevicePin|null>(null);
   const pinRef=useRef<DevicePin|null>(null);
   const [settings,setSettings]=useState<DeviceSettings>(defaults);
   const [ledger,setLedger]=useState<Ledger|null>(null);
+  const lastLedger=useRef<Ledger|null>(null);
   const [loadError,setLoadError]=useState('');
   const [authError,setAuthError]=useState('');
   const [bootError,setBootError]=useState('');
@@ -54,6 +56,7 @@ export function useLedgerSession(){
   const pinBusy=useRef(false);
   const biometricActive=useRef(false);
   const loader=useRef(0);
+  const lockVersion=useRef(0);
 
   client.onSession=async session=>{
     await writeSecure(STORAGE,JSON.stringify({refresh:session.refresh,userId:session.userId,demo:isDemo||browserDemo&&globalThis.sessionStorage?.getItem('ledgerbook.demo')==='1'}));
@@ -63,7 +66,9 @@ export function useLedgerSession(){
     setAuthError('Your session expired. Sign in again.');
   };
   function wipe(){
-    loader.current++;client.clear();setIdentity('');setLedger(null);setPinRecord(null);pinRef.current=null;
+    const userId=identity.current;
+    lockVersion.current++;loader.current++;client.clear();identity.current='';lastLedger.current=null;setLedger(null);setPinRecord(null);pinRef.current=null;
+    if(userId)void clearLedgerSnapshot(userId).catch(()=>{});
     setLoadError('');setStage('sign-in');setSettings(defaults);setIsDemo(false);
     if(browserDemo)globalThis.sessionStorage?.removeItem('ledgerbook.demo');
     void writeSecure(STORAGE,null).catch(()=>{});
@@ -73,13 +78,16 @@ export function useLedgerSession(){
     setLoadError('');
     try{
       const data=await client.call<Ledger>('ledger');
-      if(sequence===loader.current)setLedger(data);
+      if(sequence===loader.current){
+        lastLedger.current=data;setLedger(data);
+        if(identity.current)void writeLedgerSnapshot(identity.current,data).catch(()=>{});
+      }
     } catch(error){
       if(sequence===loader.current)setLoadError(errorText(error));
     }
   }
   async function activate(session:Session,demo:boolean,reset=false){
-    client.set(session);setIdentity(session.userId);setIsDemo(demo);
+    client.set(session);identity.current=session.userId;setIsDemo(demo);
     if(browserDemo)globalThis.sessionStorage?.setItem('ledgerbook.demo',demo?'1':'0');
     await writeSecure(STORAGE,JSON.stringify({refresh:session.refresh,userId:session.userId,demo}));
     const prefs=decode(await readSecure(configKey(session.userId)),defaults);
@@ -112,7 +120,7 @@ export function useLedgerSession(){
         }
       }
       if(saved?.refresh){
-        client.refresh=saved.refresh;setIdentity(saved.userId);setIsDemo(!!saved.demo);
+        client.refresh=saved.refresh;identity.current=saved.userId;setIsDemo(!!saved.demo);
         if(Platform.OS!=='web'){
           const [savedPrefs,savedPin]=await Promise.all([readSecure(configKey(saved.userId)),readSecure(pinKey(saved.userId))]);
           const verifier=decode<DevicePin|null>(savedPin,null);
@@ -140,8 +148,9 @@ export function useLedgerSession(){
         if(backgroundAt.current===null)backgroundAt.current=Date.now();
         setCovered(settings.privacy||stage==='active'&&settings.relock===0);
       }else{
-        if(backgroundAt.current!==null&&stage==='active'&&pinRef.current&&settings.relock>=0&&Date.now()-backgroundAt.current>=settings.relock*1000){
-          loader.current++;setLedger(null);setLoadError('');setStage('lock');
+        if(backgroundAt.current!==null&&stage==='active'){
+          if(pinRef.current&&settings.relock>=0&&Date.now()-backgroundAt.current>=settings.relock*1000)lock();
+          else if(settings.relock!==0)void reload();
         }
         backgroundAt.current=null;setCovered(false);
       }
@@ -179,34 +188,54 @@ export function useLedgerSession(){
   }
   async function updateSettings(patch:Partial<DeviceSettings>){
     const next={...settings,...patch};
-    await writeSecure(configKey(identity),JSON.stringify(next));setSettings(next);
+    await writeSecure(configKey(identity.current),JSON.stringify(next));setSettings(next);
   }
   async function savePin(value:string){
     if(!/^\d{4}$/.test(value))throw new Error('Enter a four-digit PIN.');
-    if(!identity)throw new Error('Sign in to set your PIN.');
+    const userId=identity.current;
+    if(!userId)throw new Error('Sign in to set your PIN.');
     const salt=Crypto.randomUUID();
     const next={salt,hash:await salted(salt,value),tries:0,until:0};
-    await writeSecure(pinKey(identity),JSON.stringify(next));setPinRecord(next);pinRef.current=next;
+    await writeSecure(pinKey(userId),JSON.stringify(next));setPinRecord(next);pinRef.current=next;
   }
   async function finishSetup(){
     setStage('active');await reload();
   }
   async function verifyPin(value:string){
     const record=pinRef.current;
+    const userId=identity.current;
     if(!record||pinBusy.current)return false;
     if(record.until>Date.now())throw new Error('Too many attempts. Wait 60 seconds or sign in again to reset your PIN.');
     pinBusy.current=true;
     try {
       const matches=(await salted(record.salt,value))===record.hash;
+      if(pinRef.current!==record)return false;
+      if(matches&&record.tries===0&&record.until===0)return true;
       const tries=matches?0:(record.until?0:record.tries)+1;
       const next={...record,tries,until:tries>=5?Date.now()+60000:0};
-      await writeSecure(pinKey(identity),JSON.stringify(next));setPinRecord(next);pinRef.current=next;
+      await writeSecure(pinKey(userId),JSON.stringify(next));
+      if(pinRef.current!==record)return false;
+      setPinRecord(next);pinRef.current=next;
       if(!matches)throw new Error(tries>=5?'Too many attempts. Try again in 60 seconds.':'Incorrect PIN. Try again.');
       return true;
     }finally{pinBusy.current=false;}
   }
+  function openLedger(){
+    const version=++lockVersion.current;
+    setStage('active');
+    void reload();
+    const userId=identity.current;
+    if(!lastLedger.current&&userId){
+      void readLedgerSnapshot(userId).then(saved=>{
+        if(saved&&version===lockVersion.current&&!lastLedger.current){
+          lastLedger.current=saved;setLedger(saved);
+        }
+      }).catch(()=>{});
+    }
+  }
   async function unlockPin(value:string){
-    if(await verifyPin(value)){setStage('active');await reload();}
+    const version=lockVersion.current;
+    if(await verifyPin(value)&&version===lockVersion.current)openLedger();
   }
   async function useBiometric(){
     if(biometricActive.current)return false;
@@ -214,7 +243,8 @@ export function useLedgerSession(){
     try{return await authenticateBiometric();}finally{biometricActive.current=false;}
   }
   async function unlockBiometric(){
-    if(await useBiometric()){setStage('active');await reload();}
+    const version=lockVersion.current;
+    if(await useBiometric()&&version===lockVersion.current)openLedger();
   }
   async function enrollBiometric(){
     if(await useBiometric()){await updateSettings({biometry:true});return true;}
@@ -222,7 +252,7 @@ export function useLedgerSession(){
   }
   function lock(){
     if(!pinRef.current)return;
-    loader.current++;setLedger(null);setLoadError('');setStage('lock');
+    lockVersion.current++;loader.current++;setLoadError('');setStage('lock');
   }
   return {client,stage,settings,ledger,loadError,authError,bootError,busy,covered,isDemo,previewAvailable,pin,signIn,signOut,loadDemo,wipe,reload,boot,savePin,verifyPin,unlockPin,unlockBiometric,enrollBiometric,finishSetup,updateSettings,lock};
 }

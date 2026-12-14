@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Animated,AppState,Platform,Pressable,RefreshControl,ScrollView,StyleSheet,View,useColorScheme} from 'react-native';
+import {Animated,Platform,Pressable,RefreshControl,ScrollView,StyleSheet,View,useColorScheme} from 'react-native';
 import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {StatusBar} from 'expo-status-bar';
 import {useLocalSearchParams,useRouter} from 'expo-router';
@@ -171,11 +171,6 @@ function App(){
     if(session.stage!=='active'){setOverlay(null);setExportError('');}
     if(session.stage==='active')setResetPin(false);
   },[session.stage]);
-  useEffect(()=>{
-    if(Platform.OS==='web'||session.stage!=='active')return;
-    const sub=AppState.addEventListener('change',state=>{if(state==='active'&&session.settings.relock!==0)void session.reload();});
-    return ()=>sub.remove();
-  },[session.stage,session.settings.relock]);
   const go=(next:Tab)=>{
     if(next===tab)return;
     history.current.push(tab);
@@ -190,7 +185,7 @@ function App(){
     setRefreshing(true);
     try{await session.reload();}finally{setRefreshing(false);}
   }
-  const add=()=>{if(session.ledger&&!session.loadError)setOverlay({type:'entry'});};
+  const add=()=>{if(session.ledger)setOverlay({type:'entry'});};
   const openEntry=(id:string,actions=false)=>setOverlay({type:'receipt',id,actions});
   const home=()=>{setOverlay(null);go('home');};
   const doExport=async(filters:Filters)=>{await exportCsv(session.client,filters);};
@@ -250,10 +245,11 @@ function App(){
                 {actual==='home'&&<T size={13} tone="muted">{wide?'A snapshot of your personal finances':dateFull}</T>}
                 {actual==='accounts'&&<T size={13} tone="muted">Manage the banks tracked in your ledger</T>}
               </View>
-              {wide&&!first&&<Button kind="primary" icon={Plus} disabled={!ledger||!!session.loadError} onPress={add}>Add transaction</Button>}
-            </View>:(actual!=='accounts'||!ledger||!!session.loadError)&&<PageHeading title={headlines[actual]} action={session.isDemo?<T size={10} tone="teal" weight="medium">Sample data</T>:undefined}/>}
+              {wide&&!first&&<Button kind="primary" icon={Plus} disabled={!ledger} onPress={add}>Add transaction</Button>}
+            </View>:(actual!=='accounts'||!ledger)&&<PageHeading title={headlines[actual]} action={session.isDemo?<T size={10} tone="teal" weight="medium">Sample data</T>:undefined}/>}
             {exportError&&<Notice>{exportError}</Notice>}
-            {session.loadError?<Notice onRetry={()=>void refresh()}>{session.loadError}</Notice>:!ledger?<Busy/>:<>
+            {session.loadError&&<Notice onRetry={()=>void refresh()}>{ledger?`Showing saved data. ${session.loadError}`:session.loadError}</Notice>}
+            {ledger?<>
               {actual==='home'&&<Dashboard ledger={ledger} client={session.client} openEntry={openEntry} onActions={id=>openEntry(id,true)}
                 onSwipeAction={swipeAction} viewAll={()=>go('transactions')} add={add}/>}
               {actual==='accounts'&&<Accounts ledger={ledger} client={session.client} masked={session.settings.mask} refresh={session.reload} first={first} showHeading={!wide}
@@ -262,12 +258,12 @@ function App(){
                 onSwipeAction={swipeAction}
                 onExport={filters=>{setExportError('');void doExport(filters).catch(error=>setExportError(errorText(error)));}}/>}
               {actual==='settings'&&<Settings session={session} ledger={ledger} onExport={doExport}/>}
-            </>}
+            </>:!session.loadError&&<Busy/>}
             </FadeIn>
           </ScrollView>
-          {actual==='home'&&!!ledger&&!session.loadError&&!overlay&&<AiFab bottom={wide?28:110} fresh={!session.settings.aiSeen}
+          {actual==='home'&&!!ledger&&!overlay&&<AiFab bottom={wide?28:110} fresh={!session.settings.aiSeen}
             onPress={()=>{if(!session.settings.aiSeen)void session.updateSettings({aiSeen:true}).catch(()=>{});setOverlay({type:'ai'});}}/>}
-          {!wide&&(!first||actual!=='accounts')&&<BottomBar active={actual} go={go} add={add} disabled={!ledger||!!session.loadError}/>}
+          {!wide&&(!first||actual!=='accounts')&&<BottomBar active={actual} go={go} add={add} disabled={!ledger}/>}
           <ScreenHostModal>{ledger&&overlay?<>
             {overlay.type==='ai'&&<FullScreen onClose={()=>setOverlay(null)} avoidKeyboard={Platform.OS!=='web'}
               header={<View style={s.row}><IconButton icon={ArrowLeft} label="Back to Home" onPress={()=>setOverlay(null)}/>
@@ -282,7 +278,7 @@ function App(){
           {overlay.type==='saved'&&<Saved row={overlay.entry} ledger={ledger} client={session.client} onHome={home} onReceipt={()=>openEntry(overlay.entry.id)}
             onEdit={entry=>setOverlay({type:'entry',entry})} onNotes={()=>setOverlay({type:'receipt',id:overlay.entry.id,start:'notes'})}/>}
           {overlay.type==='receipt'&&<Receipt key={overlay.id+(overlay.start??'')} id={overlay.id} actions={overlay.actions} confirmDelete={overlay.confirmDelete} start={overlay.start} client={session.client} ledger={ledger}
-            navigation={!wide?<BottomBar active={actual} go={next=>{setOverlay(null);go(next);}} add={add} disabled={!!session.loadError}/>:undefined}
+            navigation={!wide?<BottomBar active={actual} go={next=>{setOverlay(null);go(next);}} add={add} disabled={false}/>:undefined}
             onClose={()=>setOverlay(null)} onEdit={entry=>setOverlay({type:'entry',entry})} onNoteSaved={()=>void session.reload()}
             onDelete={()=>setOverlay(null)}/>}
           </>:null}</ScreenHostModal>

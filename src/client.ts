@@ -41,15 +41,19 @@ export class LedgerClient {
           body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(path.startsWith('ai/')?45000:12000)});
       } catch {throw new ApiError('Couldn’t reach Ledgerbook. Check your connection and try again.');}
     };
+    if(authorized&&!this.access&&this.refresh)await this.renew();
+    if(generation!==this.generation)throw new ApiError('The session ended.',401);
+    const access=this.access;
     let res=await send();
     if(res.status===401&&authorized&&this.refresh&&generation===this.generation){
-      await this.renew();
+      if(this.access===access)await this.renew();
+      if(generation!==this.generation)throw new ApiError('The session ended.',401);
       res=await send();
     }
     if(generation!==this.generation)throw new ApiError('The session ended.',401);
     if(!res.ok){
       const data=await res.json().catch(()=>({}));
-      if(res.status===401&&authorized)this.onExpired();
+      if(res.status===401&&authorized&&generation===this.generation)this.onExpired();
       throw new ApiError(data.error||'Something went wrong. Try again.',res.status);
     }
     return res;
