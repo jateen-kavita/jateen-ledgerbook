@@ -3,7 +3,7 @@ import {Animated,Platform,Pressable,ScrollView,Text,TextInput,View,type TextStyl
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import {CalendarDays,CreditCard,Delete,RotateCcw,Sparkles,X} from 'lucide-react-native';
-import {dateLabel,groupAmountInput,inr,isBankPaymentMethod,isCreditCardMethod,kinds,parsePaise,today,validDate,type Entry,type EntryInput,type Kind,type Ledger} from '../shared/ledger';
+import {amountInWords,dateLabel,groupAmountInput,inr,isBankPaymentMethod,isCreditCardMethod,kinds,parsePaise,today,validDate,type Entry,type EntryInput,type Kind,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
 import {Button,Chip,DateField,FadeIn,FullScreen,IconButton,Label,Notice,PaymentMethodRow,Segments,T,categoryIcon,dark,font,s,useReducedMotion,useTheme,useToast} from './ui';
 import {SlideToSave} from './SlideToSave';
@@ -162,6 +162,9 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,draft,on
             }} style={amountStyle}/>:
           <Text accessibilityLabel={`Amount, ₹${displayAmount||'0'}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.5} style={amountStyle}>₹{displayAmount||'0'}</Text>}
       </Animated.View>
+      {value!==''&&amount!==null&&<T size={13} tone="muted" style={{textAlign:'center',width:'100%',paddingHorizontal:8}}>
+        {amountInWords(amount)}
+      </T>}
       <TextInput accessibilityLabel="Merchant or subcategory" value={merchant} editable={!editLocked} onChangeText={setMerchant} maxLength={100}
         placeholder="Merchant or subcategory" placeholderTextColor={c.muted} style={{width:'84%',maxWidth:290,minHeight:38,textAlign:'center',paddingHorizontal:12,borderRadius:20,
         borderWidth:1,borderColor:c.border,backgroundColor:c.surface,color:c.text,fontFamily:font.regular,fontSize:13}}/>

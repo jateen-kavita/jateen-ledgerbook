@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import test from 'node:test';
-import {accountBalance,cardActivity,cardConsumed,amountQuery,dayTotals,entryFromDraft,filterEntries,greeting,monthSummary,groupAmountInput,isCreditCardMethod,parsePaise,rangeFor,summarize,today,transactionRows,validDate,type Entry,type EntryInput,type Ledger,type TransactionRow} from '../shared/ledger';
+import {accountBalance,amountInWords,cardActivity,cardConsumed,amountQuery,dayTotals,entryFromDraft,filterEntries,greeting,monthSummary,groupAmountInput,isCreditCardMethod,parsePaise,rangeFor,summarize,today,transactionRows,validDate,type Entry,type EntryInput,type Ledger,type TransactionRow} from '../shared/ledger';
 import {handler} from '../server/handler';
 import {localDatabase} from '../server/local-db';
 import {createPrivateUser} from '../server/security';
@@ -19,6 +19,14 @@ test('Rupee amounts and Kolkata date boundaries',()=>{
   assert.equal(today(new Date('2026-12-31T18:30:00Z')),'2027-01-01');
   assert.deepEqual(rangeFor('This Quarter','2027-01-01'),{start:'2027-01-01',end:'2027-01-01'});
   assert.deepEqual(rangeFor('Last 6 Months','2027-01-01'),{start:'2026-08-01',end:'2027-01-01'});
+});
+test('Amount words use Indian place values and preserve paise',()=>{
+  assert.equal(amountInWords(54200),'five hundred and forty two rupees only');
+  assert.equal(amountInWords(10723900),'one lakh seven thousand two hundred and thirty nine rupees only');
+  assert.equal(amountInWords(1234567890),'one crore twenty three lakh forty five thousand six hundred and seventy eight rupees and ninety paise only');
+  assert.equal(amountInWords(101),'one rupee and one paisa only');
+  assert.equal(amountInWords(50),'fifty paise only');
+  assert.equal(amountInWords(0),'zero rupees only');
 });
 test('Private API reconciles balances, guards edits and isolates sessions',async()=>{
   const db=await localDatabase();

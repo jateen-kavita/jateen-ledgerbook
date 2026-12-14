@@ -41,6 +41,30 @@ export function groupAmountInput(value:string) {
   const grouped=whole.replace(/\B(?=(?:\d{2})*\d{3}$)/g,',');
   return fraction===undefined?grouped:grouped+'.'+fraction;
 }
+const smallNumbers=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen'];
+const tens=['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+const indianScales=[[10000000,'crore'],[100000,'lakh'],[1000,'thousand'],[100,'hundred']] as const;
+
+function integerWords(value:number):string {
+  for(const [size,name] of indianScales) {
+    if(value<size)continue;
+    const remainder=value%size;
+    const prefix=integerWords(Math.floor(value/size))+' '+name;
+    if(!remainder)return prefix;
+    return prefix+(remainder<100?' and ':' ')+integerWords(remainder);
+  }
+  if(value<20)return smallNumbers[value];
+  const ones=value%10;
+  return tens[Math.floor(value/10)]+(ones?' '+smallNumbers[ones]:'');
+}
+
+export function amountInWords(paise:number) {
+  const rupees=Math.floor(paise/100), remainingPaise=paise%100;
+  const rupeeText=integerWords(rupees)+(rupees===1?' rupee':' rupees');
+  const paiseText=integerWords(remainingPaise)+(remainingPaise===1?' paisa':' paise');
+  const amount=remainingPaise===0?rupeeText:rupees===0?paiseText:rupeeText+' and '+paiseText;
+  return amount+' only';
+}
 export const periods = ['This Month','This Quarter','Last 6 Months','This Year','Custom'] as const;
 export type Period = typeof periods[number];
 export function rangeFor(period:Exclude<Period,'Custom'>, end = today()) {
