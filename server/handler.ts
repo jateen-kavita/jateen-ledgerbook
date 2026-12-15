@@ -4,6 +4,7 @@ import type {Database,Query} from './db';
 import {askLedger,draftEntry,type AiConfig} from './ai';
 import {digest,session,throttle,verifyPassword,hashPassword,createPrivateUser} from './security';
 import {check,csv,entryInput,hasAccountOrdering,id,loadLedger,receipt,RequestError,text,writeAccount,writeEntry} from './records';
+import {changeSiriKey,logSiriExpense,siriKey} from './siri';
 
 const headers={'Cache-Control':'no-store'};
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers});
@@ -38,6 +39,10 @@ export function handler(db:Database,{demo=false,ai={}}:{demo?:boolean;ai?:AiConf
     try {
       if(resource==='health' && method==='GET') {await db.query('SELECT 1');return json({status:'ok',demo});}
       const body=method==='GET'?{}:await bodyFor(req,resource==='ai'?6_000_000:16000); // photos for AI need more room
+      if(path==='siri/expense'&&method==='POST') {
+        const message=await logSiriExpense(db,req.headers.get('authorization'),body);
+        return new Response(message,{headers:{...headers,'Content-Type':'text/plain; charset=utf-8'}});
+      }
       if(resource==='auth' && method==='POST') {
         if(action==='demo' && demo) {
           check(!await throttle(db,'demo-ip:'+requestIp(req),35),'Too many preview sessions. Try again in 15 minutes.',429);
@@ -87,6 +92,19 @@ export function handler(db:Database,{demo=false,ai={}}:{demo?:boolean;ai?:AiConf
         WHERE s.access_hash=$1 AND s.access_until>now() AND u.active`,[digest(token)]);
       check(auth,'Your session has expired.',401);
       const owner=auth.owner as string;
+      if(path==='siri/key'&&!auth.username.startsWith('preview-')) {
+        if(method==='GET')return json(await siriKey(db,owner));
+        if(method==='POST'){
+          check(typeof body.enabled==='boolean','Choose whether to enable the Shortcut.');
+          check(!await throttle(db,'verify-password:'+owner,10),'Too many attempts. Try again in 15 minutes.',429);
+          return json(await db.transaction(async tx=>{
+            const {rows:[user]}=await tx.query('SELECT password_hash FROM users WHERE id=$1 FOR UPDATE',[owner]);
+            const current=typeof body.current==='string'&&body.current.length<=128?body.current:'';
+            check(await verifyPassword(current,user?.password_hash),'Current password is incorrect.',403);
+            return changeSiriKey(tx,owner,body.enabled===true);
+          }));
+        }
+      }
       if(resource==='auth' && method==='POST') {
         if(action==='sign-out'){await db.query('DELETE FROM sessions WHERE owner=$1 AND id=$2',[owner,auth.id]);return json({ok:true});}
         const limited=await throttle(db,'verify-password:'+owner,10);

@@ -19,6 +19,16 @@ To preview against a deployed staging API instead, set `EXPO_PUBLIC_API_URL` to 
 
 API sessions use short-lived opaque access tokens and rotating refresh tokens backed by hashed database records. The mobile app uses SecureStore for the refresh token, PIN verifier, retries and app-lock preferences. The PIN unlocks a device session. Username and password authenticate the cloud account.
 
+## Siri Quick Add on iPhone
+
+1. Open the Ledgerbook web app. Go to **Settings → Siri Quick Add**, enter your Ledgerbook password, and create a Shortcut key. Copy it into your private shortcut. The key can add expenses and you can revoke it from the same setting.
+2. In **Shortcuts**, create a shortcut named **Log an Expense**. Add **Dictate Text** and set **Stop Listening** to **After Pause**.
+3. Add **Format Date** with the **Current Date** variable as its input. Set **Date Format** to **ISO 8601** and enable **Include Time**. The timestamp identifies this run so a network retry does not save it twice.
+4. Add **Get Contents of URL** for `https://jateen-ledgerbook.netlify.app/v1/siri/expense`. Choose **POST**, add the `Authorization` header with `Bearer YOUR_SHORTCUT_KEY` as its value, and set **Request Body** to **JSON**. Add two text fields. Set `spoken` to the **Dictated Text** variable and `run` to **Formatted Date**.
+5. Add **Speak Text** and use the **Contents of URL** output. Tap Run once and approve the shortcut’s access to dictation and the Ledgerbook URL.
+
+Say **“Hey Siri, log an expense”**, then **“80 rupees for chai, paid by HDFC CC.”** The shortcut reads the outcome aloud. A clear request saves a debit for today. Unrecognized or ambiguous payment methods leave the ledger untouched. Ledgerbook uses the previous category for the same merchant when it can, Food for tea or coffee, and Other for unfamiliar descriptions. Bank-funded payments use the default bank.
+
 ## iPhone Face ID
 
 Expo Go supports Ledgerbook’s PIN. Test Face ID with a signed internal build on an iPhone that already has Face ID enrolled. After linking the project in EAS and registering the device for internal distribution, set the HTTPS API origin as `EXPO_PUBLIC_API_URL` in the EAS preview environment and run `eas build --platform ios --profile preview`. Apple signing requires an authorized signing team.

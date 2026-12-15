@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {Platform,Pressable,Switch,View} from 'react-native';
+import {Platform,Pressable,Switch,Text,View} from 'react-native';
 import {ArrowDown,ArrowLeft,ArrowUp,ChevronRight,Download,Plus} from 'lucide-react-native';
 import {isDebitCardName,parsePaise,today,validDate,type Account,type Category,type Filters,type Ledger,type Method} from '../shared/ledger';
 import {PinPad} from './Auth';
@@ -8,7 +8,7 @@ import {biometricAvailable,faceIdRequiresNativeBuild,type LedgerSession} from '.
 import {playSound} from './sounds';
 import {Button,Card,Chip,DateField,Field,FullScreen,IconButton,Label,Notice,Segments,Sheet,T,s,useTheme} from './ui';
 
-type Dialog='relock'|'default'|'categories'|'methods'|'accounts'|'password'|'codes'|'export'|'signout'|'pin'|null;
+type Dialog='relock'|'default'|'categories'|'methods'|'accounts'|'password'|'codes'|'export'|'signout'|'pin'|'siri'|null;
 const relockTimes=[{value:0,label:'Immediately'},{value:30,label:'After 30 seconds'},{value:60,label:'After 1 minute'},{value:300,label:'After 5 minutes'},{value:-1,label:'Manual only'}];
 const categoryGroups=[{label:'Spending',kind:'debit'},{label:'Income',kind:'credit'}] as const;
 function Setting({title,detail,onPress,toggle,disabled=false}:{title:string;detail:string;onPress:()=>void;toggle?:boolean;disabled?:boolean}){
@@ -29,6 +29,8 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
   const [current,setCurrent]=useState('');
   const [password,setPassword]=useState('');
   const [codes,setCodes]=useState<string[]>([]);
+  const [shortcutEnabled,setShortcutEnabled]=useState<boolean|null>(null);
+  const [shortcutKey,setShortcutKey]=useState('');
   const [dates,setDates]=useState({start:'',end:''});
   const [step,setStep]=useState<'verify'|'new'|'confirm'>('verify');
   const [firstPin,setFirstPin]=useState('');
@@ -45,7 +47,18 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
   const biometryName=Platform.OS==='ios'?'Face ID':'Biometrics';
   function open(next:Dialog){
     setError('');setMessage('');setCurrent('');setPassword('');setCodes([]);setStep('verify');setFirstPin('');
+    setShortcutKey('');setShortcutEnabled(null);
     setDates({start:'',end:''});setItem(null);setName('');setType(next==='methods'?'bank':'debit');setCardLimit('');setCardUsed('');setCardBilling('');setDialog(next);
+  }
+  async function siriSettings(){
+    open('siri');
+    await run(async()=>setShortcutEnabled((await session.client.call<{enabled:boolean}>('siri/key')).enabled));
+  }
+  function setSiriAccess(enabled:boolean){
+    void run(async()=>{
+      const result=await session.client.call<{enabled:boolean;key?:string}>('siri/key','POST',{enabled,current});
+      setShortcutEnabled(result.enabled);setShortcutKey(result.key??'');setCurrent('');
+    },enabled?'Your new key is ready to copy.':'Shortcut access revoked.');
   }
   async function run(work:()=>Promise<void>,note?:string,close=false){
     if(busy)return;
@@ -53,7 +66,7 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
     try{await work();if(note)setMessage(note);if(close)setDialog(null);}catch(error){setError(errorText(error));}finally{setBusy(false);}
   }
   const section=(title:string,content:React.ReactNode)=><View style={{gap:8}}><Label>{title}</Label><Card style={{overflow:'hidden'}}>{content}</Card></View>;
-  const choices:Record<Exclude<Dialog,null>,string>={relock:'Automatic relock',default:'Default bank',categories:'Categories',methods:'Payment methods',accounts:'Bank accounts',password:'Change password',codes:'Recovery codes',export:'Export ledger',signout:'Sign out',pin:'Change app PIN'};
+  const choices:Record<Exclude<Dialog,null>,string>={relock:'Automatic relock',default:'Default bank',categories:'Categories',methods:'Payment methods',accounts:'Bank accounts',password:'Change password',codes:'Recovery codes',export:'Export ledger',signout:'Sign out',pin:'Change app PIN',siri:'Siri Quick Add'};
   type Row=Category|Method|Account;
   const list:Row[]=dialog==='categories'?ledger.categories:dialog==='accounts'?ledger.accounts:ledger.methods;
   const isOrderDialog=dialog==='categories'||dialog==='methods'||dialog==='accounts';
@@ -141,6 +154,21 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
       </>}
       {!!codes.length&&<><T size={13} tone="muted">Save these codes now. Each can reset your password once.</T><Card style={{padding:15,gap:8}}>
         {codes.map(code=><T key={code} weight="mono">{code}</T>)}</Card><Button onPress={()=>open(null)}>Done</Button></>}
+      {dialog==='siri'&&<>
+        <T size={13} tone="muted">Create a key for Apple Shortcuts to log expenses to your ledger. Keep it private. You can revoke it here.</T>
+        {shortcutEnabled===null?<Button disabled={busy} onPress={()=>void siriSettings()}>{busy?'Checking access…':'Check access'}</Button>:shortcutKey?<>
+          <T size={13}>Paste this key after Bearer in the Shortcut’s Authorization header. You can copy it while this screen is open.</T>
+          <Text selectable style={{color:c.text,fontFamily:'monospace',fontSize:13}}>{shortcutKey}</Text>
+          <Button onPress={()=>void run(async()=>navigator.clipboard.writeText(shortcutKey),'Shortcut key copied.')}>Copy key</Button>
+        </>:<>
+          {shortcutEnabled&&<T size={13} tone="muted">Creating a replacement key revokes the previous one.</T>}
+          <Field label="Current password" value={current} onChange={setCurrent} maxLength={128} secret/>
+          <View style={s.wrap}>
+            <Button kind="primary" disabled={busy||!current} onPress={()=>setSiriAccess(true)}>{shortcutEnabled?'Replace key':'Create Shortcut key'}</Button>
+            {shortcutEnabled&&<Button kind="danger" disabled={busy||!current} onPress={()=>setSiriAccess(false)}>Revoke key</Button>}
+          </View>
+        </>}
+      </>}
       {dialog==='export'&&<>
         <T size={13} tone="muted">Leave both dates empty to export all transactions. CSV includes transaction notes.</T>
         <View style={s.wrap}><DateField label="From date" optional value={dates.start} onChange={start=>setDates({...dates,start})}/><DateField label="Through date" optional value={dates.end} onChange={end=>setDates({...dates,end})}/></View>
@@ -175,6 +203,7 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
       {native&&<Setting title="Lock now" detail="Return to the unlock screen" onPress={session.lock}/>}
       <Setting title="Change password" detail="Update your Ledgerbook account password" disabled={session.isDemo} onPress={()=>open('password')}/>
       <Setting title="Recovery codes" detail="Generate one-time codes for password recovery" disabled={session.isDemo} onPress={()=>open('codes')}/>
+      {!native&&!session.isDemo&&<Setting title="Siri Quick Add" detail="Manage access for the Log an Expense shortcut" onPress={()=>void siriSettings()}/>}
     </>)}
     {section('Privacy',<>
       <Setting title="Hide bank balances" detail="Open Accounts with bank balances hidden" toggle={session.settings.mask} disabled={busy} onPress={()=>void run(()=>session.updateSettings({mask:!session.settings.mask}))}/>

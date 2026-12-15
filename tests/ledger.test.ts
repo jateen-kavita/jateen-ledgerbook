@@ -315,6 +315,47 @@ test('AI drafts an entry from a note or photo without saving anything',async()=>
   assert.equal(noKey.status,503);
   await db.close();
 });
+test('Siri can log one debit, speak the result and keep its key limited to expense logging',async()=>{
+  const db=await localDatabase();
+  try{
+    const send=handler(db);
+    const credentials={username:'siri-tester@example.test',password:'local-test-only-password'};
+    await db.transaction(tx=>createPrivateUser(tx,credentials.username,credentials.password));
+    const request=async(path:string,method='GET',body?:object,token?:string)=>{
+      const response=await send(new Request('http://localhost/v1/'+path,{method,body:body&&JSON.stringify(body),headers:token?{Authorization:`Bearer ${token}`}:{}}));
+      return {status:response.status,body:response.headers.get('Content-Type')?.includes('json')?await response.json():await response.text()};
+    };
+    const {body:login}=await request('auth/sign-in','POST',credentials);
+    const keyRequest={enabled:true,current:credentials.password};
+    assert.equal((await request('siri/key','POST',{...keyRequest,current:'incorrect'},login.access)).status,403);
+    const {body:{key}}=await request('siri/key','POST',keyRequest,login.access);
+    assert.match(key,/^lbs_/);
+    assert.deepEqual((await request('siri/key','GET',undefined,login.access)).body,{enabled:true});
+    assert.equal((await request('ledger','GET',undefined,key)).status,401);
+    assert.equal((await request('auth/refresh','POST',{refresh:key})).status,401);
+    const expense={spoken:'80rs for chai, paid by HDFC CC.',run:'2026-12-15T09:00:00Z'};
+    assert.equal((await request('siri/expense','POST',expense,login.access)).status,401);
+    const saved=await request('siri/expense','POST',expense,key);
+    assert.equal(saved.status,200);
+    assert.match(saved.body,/^Logged ₹80 for chai using HDFC CC under Food\.$/);
+    assert.deepEqual(await request('siri/expense','POST',expense,key),saved);
+    const unknown=await request('siri/expense','POST',{...expense,spoken:'80 rupees for chai paid by HDFC'},key);
+    assert.match(unknown.body,/^Nothing saved.*full payment method/);
+    const invalid=await request('siri/expense','POST',{...expense,spoken:'80.555 for chai paid by HDFC CC'},key);
+    assert.match(invalid.body,/^Nothing saved.*valid amount/);
+    const {body:ledger}=await request('ledger','GET',undefined,login.access);
+    assert.equal(ledger.entries.length,1);
+    assert.equal(ledger.entries[0].accountId,null);
+    assert.equal(ledger.entries[0].amount,8000);
+    assert.equal(ledger.methods.find((m:Ledger['methods'][number])=>m.id===ledger.entries[0].methodId).name,'HDFC CC');
+    const {body:{key:replacement}}=await request('siri/key','POST',keyRequest,login.access);
+    assert.equal((await request('siri/expense','POST',expense,key)).status,401);
+    const spoken=await request('siri/expense','POST',{...expense,spoken:'eighty rupees for chai paid by HDFC credit card',run:'2026-12-15T09:00:05Z'},replacement);
+    assert.match(spoken.body,/^Logged ₹80/);
+    assert.deepEqual((await request('siri/key','POST',{...keyRequest,enabled:false},login.access)).body,{enabled:false});
+    assert.equal((await request('siri/expense','POST',expense,replacement)).status,401);
+  }finally{await db.close();}
+});
 test('AI drafts become ready-to-save entries, or ask for what is missing',()=>{
   const ledger:Ledger={defaultId:'hdfc',entries:[],
     accounts:[{id:'hdfc',name:'HDFC Savings',suffix:'',opening:0,opened:'2026-01-01',archived:false,version:1},{id:'icici',name:'ICICI',suffix:'',opening:0,opened:'2026-01-01',archived:false,version:1}],
