@@ -181,7 +181,26 @@ function MonthSummary({ledger,openEntry}:{ledger:Ledger;openEntry:(id:string)=>v
     </View>
   </Card>;
 }
-export function Dashboard({ledger,client,openEntry,onActions,onSwipeAction,viewAll,add}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;onActions:(id:string)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void;viewAll:()=>void;add:()=>void}) {
+export type SpendingCategorySelection={id:string;range:ReturnType<typeof rangeFor>};
+
+export function SpendingCategory({ledger,selection,openEntry,onClose}:{ledger:Ledger;selection:SpendingCategorySelection;openEntry:(id:string)=>void;onClose:()=>void}) {
+  const c=useTheme();
+  const {id,range}=selection;
+  const detail=filterEntries(ledger,range).filter(row=>row.categoryId===id&&(row.kind==='debit'||row.kind==='refund'));
+  const total=summarize(detail).categories[id]??0;
+  return <FullScreen onClose={onClose} header={<View style={[s.between,{gap:8,paddingVertical:4}]}>
+    <View style={[s.row,{flex:1,gap:8}]}><IconButton icon={ArrowLeft} label="Back to spending chart" onPress={onClose} quiet/>
+      <T size={24} weight="display" style={{flexShrink:1}}>{ledger.categories.find(x=>x.id===id)?.name??'Category details'}</T>
+    </View>
+    <T size={22} weight="display" tone="netFlow" style={{textAlign:'right',flexShrink:1}}>{inr(total,true)}</T>
+  </View>}>
+    <View style={[s.row,{gap:7,paddingVertical:6}]}><CalendarDays size={15} color={c.muted}/><T tone="muted" size={12} weight="mono">{`${dateLabel(range.start)} – ${dateLabel(range.end,true)}`}</T></View>
+    <Label>Transactions</Label>
+    <Card style={{overflow:'hidden'}}>{detail.map((entry,i)=><EntryRow key={entry.id} entry={entry} ledger={ledger} onPress={()=>openEntry(entry.id)} last={i===detail.length-1}/>)}</Card>
+  </FullScreen>;
+}
+
+export function Dashboard({ledger,client,openEntry,openCategory,onActions,onSwipeAction,viewAll,add}:{ledger:Ledger;client:LedgerClient;openEntry:(id:string)=>void;openCategory:(selection:SpendingCategorySelection)=>void;onActions:(id:string)=>void;onSwipeAction:(id:string,action:'notes'|'edit')=>void;viewAll:()=>void;add:()=>void}) {
   const c=useTheme();
   const wide=useMedium();
   const [period,setPeriod]=useState<Period>('This Month');
@@ -190,15 +209,12 @@ export function Dashboard({ledger,client,openEntry,onActions,onSwipeAction,viewA
   const [custom,setCustom]=useState(rangeFor('This Month'));
   const [dates,setDates]=useState(custom);
   const [dateError,setDateError]=useState('');
-  const [categoryId,setCategoryId]=useState('');
   const swipe=useSwipeRows({ledger,client,onSwipeAction});
   const range=period==='Custom'?custom:rangeFor(period);
   const label=`${dateLabel(range.start)} – ${dateLabel(range.end,true)}`;
   const entries=filterEntries(ledger,range);
   const {spending,categories}=summarize(entries);
   const recent=transactionRows(ledger).slice(0,5);
-  const detail=entries.filter(row=>row.categoryId===categoryId&&(row.kind==='debit'||row.kind==='refund'));
-  const closeCategory=()=>setCategoryId('');
   const recentList=<View style={{gap:8}}>
     <View style={s.between}>
       <T size={16} weight="bold">Recent transactions</T>
@@ -210,7 +226,7 @@ export function Dashboard({ledger,client,openEntry,onActions,onSwipeAction,viewA
     </FadeIn>)}
     {!recent.length&&<Empty icon={ReceiptText} title="No transactions yet" detail="Your first entry will appear here." action={<Button onPress={add}>Add a transaction</Button>}/>}</Card>
   </View>;
-  const chart=<SpendingChart categories={categories} ledger={ledger} open={setCategoryId}/>;
+  const chart=<SpendingChart categories={categories} ledger={ledger} open={id=>openCategory({id,range})}/>;
   return <View style={{gap:16}}>
     {swipe.popup}
     <View style={{gap:8}}>
@@ -250,15 +266,5 @@ export function Dashboard({ledger,client,openEntry,onActions,onSwipeAction,viewA
       {dateError&&<Notice>{dateError}</Notice>}
       <Button kind="primary" onPress={()=>{if(!validDate(dates.start)||!validDate(dates.end)||dates.start>dates.end||dates.end>today()){setDateError('Enter an inclusive date range through today.');return;}setDateError('');setCustom(dates);setPeriod('Custom');setSelect(false);}}>Apply custom range</Button>
     </Sheet>}
-    {!!categoryId&&<FullScreen onClose={closeCategory} header={<View style={[s.between,{gap:8,paddingVertical:4}]}>
-      <View style={[s.row,{flex:1,gap:8}]}><IconButton icon={ArrowLeft} label="Back to spending chart" onPress={closeCategory} quiet/>
-        <T size={24} weight="display" style={{flexShrink:1}}>{ledger.categories.find(x=>x.id===categoryId)?.name??'Category details'}</T>
-      </View>
-      <T size={22} weight="display" tone="netFlow" style={{textAlign:'right',flexShrink:1}}>{inr(categories[categoryId]??0,true)}</T>
-    </View>}>
-      <View style={[s.row,{gap:7,paddingVertical:6}]}><CalendarDays size={15} color={c.muted}/><T tone="muted" size={12} weight="mono">{label}</T></View>
-      <Label>Transactions</Label>
-      <Card style={{overflow:'hidden'}}>{detail.map((entry,i)=><EntryRow key={entry.id} entry={entry} ledger={ledger} onPress={()=>{closeCategory();openEntry(entry.id);}} last={i===detail.length-1}/>)}</Card>
-    </FullScreen>}
   </View>;
 }
