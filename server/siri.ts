@@ -1,5 +1,5 @@
 import {inr,isBankPaymentMethod,parsePaise,today,type Ledger} from '../shared/ledger';
-import {check,entryInput,loadLedger,RequestError,text,writeEntry} from './records';
+import {check,entryInput,loadLedger,RequestError,writeEntry} from './records';
 import {digest,throttle} from './security';
 import type {Database,Query} from './db';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -44,6 +44,7 @@ function expenseFromSpeech(phrase:string,ledger:Ledger) {
   const parts=command.match(/^(?:(?:add|log|spent|(?:i )?paid)\s+)?(.+?)\s+for\s+(.+?)(?:[,;]\s*|\s+)(?:(?:paid\s+(?:by|with|using))|using|via|on)\s+(.+)$/i);
   check(parts,'Nothing saved. Say 80 rupees for chai, paid by HDFC CC.');
   const [,spokenAmount,merchant,spokenMethod]=parts;
+  check(merchant.length<=100,'Nothing saved. Keep the expense description under 100 characters.');
   const value=spokenAmount.toLowerCase().trim().replace(/^(?:₹|inr\b|rs\.?\s+)/,'').replace(/\s*(?:rupees?|rs\.?|inr)$/,'').trim();
   const numeric=/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d{1,2})?$/.test(value);
   const digits=numeric?value.replaceAll(',',''):spokenRupees(value);
@@ -74,16 +75,24 @@ export async function logSiriExpense(db:Database,authorization:string|null,body:
   const {owner}=auth;
   if(await throttle(db,'siri-expense:'+owner,40))return 'Nothing saved. Too many Shortcut requests. Try again in 15 minutes.';
   try{
-    const phrase=text(body.spoken,500,1), run=text(body.run,80,1);
-    // Retries of the same Shortcut run get the original confirmation, without a second debit.
+    const spoken=Array.isArray(body.spoken)&&body.spoken.length===1?body.spoken[0]:body.spoken;
+    const phrase=typeof spoken==='string'?spoken.trim():'';
+    check(phrase,'Nothing saved. No dictation received. Link the spoken field to Dictated Text and speak after the prompt.');
+    check(phrase.length<=500,'Nothing saved. Speak one short expense at a time.');
+    const timestamp=typeof body.run==='string'?body.run.trim():'';
+    const run=timestamp.length<=256?timestamp:'';
     const hash=digest(JSON.stringify(['siri-expense',run,phrase]));
-    const requestId=`${hash.slice(0,8)}-${hash.slice(8,12)}-${hash.slice(12,16)}-${hash.slice(16,20)}-${hash.slice(20,32)}`;
+    const requestId=run?`${hash.slice(0,8)}-${hash.slice(8,12)}-${hash.slice(12,16)}-${hash.slice(16,20)}-${hash.slice(20,32)}`:randomUUID();
     return await db.transaction(async tx=>{
       const user=await tx.query('SELECT id FROM users WHERE id=$1 AND active FOR UPDATE',[owner]);
       check(user.rows.length,'Your Ledgerbook Shortcut key is invalid or revoked.',401);
       const active=await tx.query('SELECT 1 FROM sessions WHERE refresh_hash=$1 AND access_hash=$2',[marker(owner),keyHash]);
       check(active.rows.length,'Your Ledgerbook Shortcut key is invalid or revoked.',401);
-      const {rows:[saved]}=await tx.query<{payload_hash:string;result:{confirmation:string}}>('SELECT payload_hash,result FROM requests WHERE owner=$1 AND id=$2',[owner,requestId]);
+      // Use the run ID when available. Without one, suppress immediate retries of the same dictation.
+      const {rows:[saved]}=await tx.query<{payload_hash:string;result:{confirmation:string}}>(run
+        ?'SELECT payload_hash,result FROM requests WHERE owner=$1 AND id=$2'
+        :"SELECT payload_hash,result FROM requests WHERE owner=$1 AND payload_hash=$2 AND created>=now()-interval '10 seconds' ORDER BY created DESC LIMIT 1",
+        [owner,run?requestId:hash]);
       if(saved){check(saved.payload_hash===hash,'Nothing saved. Start a new Shortcut run.',409);return saved.result.confirmation;}
       const {input,method,category}=expenseFromSpeech(phrase,await loadLedger(tx,owner));
       const entry=await writeEntry(tx,owner,input);

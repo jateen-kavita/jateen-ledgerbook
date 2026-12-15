@@ -156,6 +156,7 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
         {codes.map(code=><T key={code} weight="mono">{code}</T>)}</Card><Button onPress={()=>open(null)}>Done</Button></>}
       {dialog==='siri'&&<>
         <T size={13} tone="muted">Create a key for Apple Shortcuts to log expenses to your ledger. Keep it private. You can revoke it here.</T>
+        <T size={13} tone="muted">In Shortcuts, set the spoken JSON field to Dictated Text. The run timestamp is optional.</T>
         {shortcutEnabled===null?<Button disabled={busy} onPress={()=>void siriSettings()}>{busy?'Checking access…':'Check access'}</Button>:shortcutKey?<>
           <T size={13}>Paste this key after Bearer in the Shortcut’s Authorization header. You can copy it while this screen is open.</T>
           <Text selectable style={{color:c.text,fontFamily:'monospace',fontSize:13}}>{shortcutKey}</Text>
