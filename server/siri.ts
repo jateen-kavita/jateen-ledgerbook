@@ -65,7 +65,7 @@ function expenseFromSpeech(phrase:string,ledger:Ledger) {
   return {input,method:method.name,category:category.name};
 }
 
-export async function logSiriExpense(db:Database,authorization:string|null,body:Record<string,unknown>) {
+export async function logSiriExpense(db:Database,authorization:string|null,body:Record<string,unknown>,plain=false) {
   const key=authorization?.match(/^Bearer (lbs_[A-Za-z0-9_-]{43})$/i)?.[1];
   check(key,'Add your Ledgerbook Shortcut key to the Authorization header.',401);
   const keyHash=digest(key);
@@ -77,7 +77,9 @@ export async function logSiriExpense(db:Database,authorization:string|null,body:
   try{
     const spoken=Array.isArray(body.spoken)&&body.spoken.length===1?body.spoken[0]:body.spoken;
     const phrase=typeof spoken==='string'?spoken.trim():'';
-    check(phrase,'Nothing saved. No dictation received. Link the spoken field to Dictated Text and speak after the prompt.');
+    check(phrase,plain
+      ?'Nothing saved. No expense text received. Set the File field to the Text action containing Provided Input.'
+      :'Nothing saved. No dictation received. Link the spoken field to your input, or use the plain-text Shortcut setup.');
     check(phrase.length<=500,'Nothing saved. Speak one short expense at a time.');
     const timestamp=typeof body.run==='string'?body.run.trim():'';
     const run=timestamp.length<=256?timestamp:'';

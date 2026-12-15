@@ -358,7 +358,14 @@ test('Siri can log one debit, speak the result and keep its key limited to expen
     const savedWithoutTimestamp=await request('siri/expense','POST',withoutTimestamp,replacement);
     assert.match(savedWithoutTimestamp.body,/^Logged ₹81/);
     assert.deepEqual(await request('siri/expense','POST',{...withoutTimestamp,run:{}},replacement),savedWithoutTimestamp);
-    assert.equal((await request('ledger','GET',undefined,login.access)).body.entries.length,3);
+    const raw=async(body:string)=>send(new Request('http://localhost/v1/siri/expense-text',{
+      method:'POST',body,headers:{Authorization:`Bearer ${replacement}`,'Content-Type':'application/octet-stream'},
+    }));
+    assert.match(await (await raw('')).text(),/No expense text received/);
+    const rawSaved=await raw('82rs for chai paid by hdfc cc');
+    assert.equal(rawSaved.status,200);
+    assert.match(await rawSaved.text(),/^Logged ₹82 for chai using HDFC CC under Food\./);
+    assert.equal((await request('ledger','GET',undefined,login.access)).body.entries.length,4);
     assert.deepEqual((await request('siri/key','POST',{...keyRequest,enabled:false},login.access)).body,{enabled:false});
     assert.equal((await request('siri/expense','POST',expense,replacement)).status,401);
   }finally{await db.close();}

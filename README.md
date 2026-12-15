@@ -22,11 +22,11 @@ API sessions use short-lived opaque access tokens and rotating refresh tokens ba
 ## Siri Quick Add on iPhone
 
 1. Open the Ledgerbook web app. Go to **Settings → Siri Quick Add**, enter your Ledgerbook password, and create a Shortcut key. Copy it into your private shortcut. The key can add expenses and you can revoke it from the same setting.
-2. In **Shortcuts**, create a shortcut named **Log an Expense**. Add **Dictate Text** and set **Stop Listening** to **After Pause**.
-3. Add **Get Contents of URL** for `https://jateen-ledgerbook.netlify.app/v1/siri/expense`. Choose **POST**, add the `Authorization` header with `Bearer YOUR_SHORTCUT_KEY` as its value, and set **Request Body** to **JSON**. Add the text field `spoken` and choose **Dictated Text** for its value.
+2. In **Shortcuts**, create a shortcut named **Log an Expense**. Add **Ask for Input** with type **Text** and the prompt “What did you pay for?” Immediately below it, add a **Text** action and insert the **Provided Input** variable as its entire contents.
+3. Add **Get Contents of URL** for `https://jateen-ledgerbook.netlify.app/v1/siri/expense-text`. Choose **POST**, add the `Authorization` header with `Bearer YOUR_SHORTCUT_KEY` as its value, and set **Request Body** to **File**. Select the output of the **Text** action as the File.
 4. Add **Speak Text** and use the **Contents of URL** output. Tap Run once and approve the shortcut’s access to dictation and the Ledgerbook URL.
 
-You can also pass a `run` field with an ISO 8601 timestamp that includes the time. Ledgerbook uses it to return the original confirmation if the same request is retried. Without `run`, it suppresses identical requests received within 10 seconds.
+The original `/v1/siri/expense` JSON endpoint still accepts `spoken` and an optional `run` timestamp. Ledgerbook uses the timestamp to return the original confirmation if the same request is retried. Without a timestamp, both endpoints suppress identical requests received within 10 seconds.
 
 Say **“Hey Siri, log an expense”**, then **“80 rupees for chai, paid by HDFC CC.”** The shortcut reads the outcome aloud. A clear request saves a debit for today. Unrecognized or ambiguous payment methods leave the ledger untouched. Ledgerbook uses the previous category for the same merchant when it can, Food for tea or coffee, and Other for unfamiliar descriptions. Bank-funded payments use the default bank.
 

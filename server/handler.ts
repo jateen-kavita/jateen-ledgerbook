@@ -38,11 +38,13 @@ export function handler(db:Database,{demo=false,ai={}}:{demo?:boolean;ai?:AiConf
     const method=req.method;
     try {
       if(resource==='health' && method==='GET') {await db.query('SELECT 1');return json({status:'ok',demo});}
-      const body=method==='GET'?{}:await bodyFor(req,resource==='ai'?6_000_000:16000); // photos for AI need more room
-      if(path==='siri/expense'&&method==='POST') {
-        const message=await logSiriExpense(db,req.headers.get('authorization'),body);
+      if(method==='POST'&&(path==='siri/expense'||path==='siri/expense-text')) {
+        const plain=path==='siri/expense-text';
+        const input=plain?{spoken:await req.text()}:await bodyFor(req);
+        const message=await logSiriExpense(db,req.headers.get('authorization'),input,plain);
         return new Response(message,{headers:{...headers,'Content-Type':'text/plain; charset=utf-8'}});
       }
+      const body=method==='GET'?{}:await bodyFor(req,resource==='ai'?6_000_000:16000); // photos for AI need more room
       if(resource==='auth' && method==='POST') {
         if(action==='demo' && demo) {
           check(!await throttle(db,'demo-ip:'+requestIp(req),35),'Too many preview sessions. Try again in 15 minutes.',429);
