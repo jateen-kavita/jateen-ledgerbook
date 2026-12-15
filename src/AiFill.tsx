@@ -8,7 +8,7 @@ import {LinearGradient} from 'expo-linear-gradient';
 import {CalendarDays,Camera,CheckCircle2,ImageIcon,Info,MessageCircleQuestion,Mic,PenLine,Search,ShieldCheck,Sparkles,Square} from 'lucide-react-native';
 import type {EntryDraft} from '../shared/ledger';
 import type {AskAnswer} from '../shared/ask';
-import {errorText,type LedgerClient} from './client';
+import {ApiError,errorText,type LedgerClient} from './client';
 import {playSound} from './sounds';
 import {Button,Card,FadeIn,Label,Notice,PressScale,Segments,T,dark,font,s,stagger,useReducedMotion,useTheme} from './ui';
 
@@ -133,27 +133,36 @@ export function AiScreen({client,onDraft,onOpenEntry}:{client:LedgerClient;onDra
   const [text,setText]=useState('');
   const [busy,setBusy]=useState<'text'|'photo'|'voice'|null>(null);
   const [error,setError]=useState('');
+  const [retry,setRetry]=useState<(()=>void)|null>(null);
   const [mode,setMode]=useState<'log'|'ask'>('log');
   const [answer,setAnswer]=useState<Answer|null>(null);
   const modeRef=useRef(mode);modeRef.current=mode;
   const voice=useVoiceNote({onError:setError,onRecorded:audio=>modeRef.current==='ask'?ask({audio}):send({audio},'voice')});
+  function showError(error:unknown,tryAgain?:()=>void) {
+    setError(errorText(error));
+    if(tryAgain&&error instanceof ApiError&&[0,429,500,502,503,504].includes(error.status))setRetry(()=>tryAgain);
+    playSound('error');
+  }
   async function ask(payload:{text?:string;audio?:{data:string;mimeType:string}}) {
-    setBusy(payload.audio?'voice':'text');setError('');
+    setBusy(payload.audio?'voice':'text');setError('');setRetry(null);
     try{setAnswer(await client.call<Answer>('ai/ask','POST',payload));setText('');playSound('done');}
-    catch(error){setError(errorText(error));playSound('error');}
+    catch(error){showError(error,()=>void ask(payload));}
     finally{setBusy(null);}
   }
   async function send(payload:{text?:string;image?:{data:string;mimeType:string};audio?:{data:string;mimeType:string}},kind:'text'|'photo'|'voice') {
-    setBusy(kind);setError('');
+    setBusy(kind);setError('');setRetry(null);
     try{
-      const draft=await client.call<AiDraft>('ai/draft','POST',payload);
-      await onDraft(draft);setText('');
-    }catch(error){setError(errorText(error));playSound('error');}
+      const draft=await client.call<AiDraft>('ai/draft','POST',payload).catch(error=>{
+        showError(error,()=>void send(payload,kind));
+        return null;
+      });
+      if(draft){await onDraft(draft);setText('');}
+    }catch(error){showError(error);}
     finally{setBusy(null);}
   }
   async function pick(camera:boolean) {
     if(busy)return;
-    setError('');
+    setError('');setRetry(null);
     try{
       if(camera){
         const permission=await ImagePicker.requestCameraPermissionsAsync();
@@ -196,11 +205,12 @@ export function AiScreen({client,onDraft,onOpenEntry}:{client:LedgerClient;onDra
 
     <FadeIn delay={stagger(1,70)}><Card style={{padding:14,gap:12}}>
       <View style={{flexDirection:'row'}}>
-        <Segments rounded value={mode} onChange={next=>{if(busy||voice.recording)return;setMode(next);setError('');}}
+        <Segments rounded value={mode} onChange={next=>{if(busy||voice.recording)return;setMode(next);setError('');setRetry(null);}}
           items={[{key:'log',label:'Log an expense',color:c.netFlow},{key:'ask',label:'Ask a question',color:c.netFlow}]}/>
       </View>
       <View>
-        <TextInput accessibilityLabel={mode==='log'?'Describe the transaction':'Ask a question'} value={voice.recording||voice.sending?'':text} onChangeText={setText} editable={!busy&&!voice.recording} multiline maxLength={500}
+        <TextInput accessibilityLabel={mode==='log'?'Describe the transaction':'Ask a question'} value={voice.recording||voice.sending?'':text}
+          onChangeText={next=>{setText(next);setError('');setRetry(null);}} editable={!busy&&!voice.recording} multiline maxLength={500}
           placeholder={voice.recording||voice.sending?'':mode==='log'?'Describe the payment, or tap the mic to speak':'e.g. How much did I spend in December?'} placeholderTextColor={c.dim} textAlignVertical="top"
           style={{minHeight:92,padding:12,paddingRight:52,borderRadius:12,borderWidth:1,borderColor:voice.recording?c.coral+'99':text?c.netFlow+'88':c.border,
             backgroundColor:c.raised,color:c.text,fontFamily:font.regular,fontSize:15}}/>
@@ -209,7 +219,8 @@ export function AiScreen({client,onDraft,onOpenEntry}:{client:LedgerClient;onDra
           {voice.recording&&<T size={12} tone="muted">Speak naturally, then tap ■ to stop.</T>}
         </View>}
         <View style={{position:'absolute',right:6,bottom:6}}>
-          <MicButton recording={voice.recording} sending={voice.sending} disabled={!!busy&&busy!=='voice'} onPress={voice.toggle}/>
+          <MicButton recording={voice.recording} sending={voice.sending} disabled={!!busy&&busy!=='voice'}
+            onPress={()=>{setError('');setRetry(null);voice.toggle();}}/>
         </View>
       </View>
       <Button kind="primary" icon={mode==='log'?Sparkles:Search} disabled={!!busy||voice.recording||!text.trim()}
@@ -219,7 +230,7 @@ export function AiScreen({client,onDraft,onOpenEntry}:{client:LedgerClient;onDra
       {mode==='ask'&&<T size={11} tone="dim">Ask about totals, merchants, categories, bank balances or credit cards, for any period.</T>}
     </Card></FadeIn>
 
-    {mode==='ask'&&error&&<Notice>{error}</Notice>}
+    {mode==='ask'&&error&&<Notice onRetry={busy||voice.recording?undefined:retry??undefined}>{error}</Notice>}
     {mode==='ask'&&answer&&<AnswerCard answer={answer} onOpenEntry={onOpenEntry}/>}
     {mode==='log'&&<FadeIn delay={stagger(2,70)} style={{gap:10}}>
       <View style={[s.row,{gap:8}]}>
@@ -230,7 +241,7 @@ export function AiScreen({client,onDraft,onOpenEntry}:{client:LedgerClient;onDra
         {scan(ImageIcon,'Choose from Photos','UPI screenshot or bill',()=>void pick(false),c.accent)}
       </View>
       {busy==='photo'&&<View style={[s.row,{gap:8,justifyContent:'center',paddingVertical:4}]}><ActivityIndicator color={c.accent}/><T size={13} tone="muted">Reading the photo and logging it…</T></View>}
-      {error&&<Notice>{error}</Notice>}
+      {error&&<Notice onRetry={busy||voice.recording?undefined:retry??undefined}>{error}</Notice>}
     </FadeIn>}
 
     {mode==='log'&&<FadeIn delay={stagger(3,70)}><Card style={{padding:14,gap:12}}>

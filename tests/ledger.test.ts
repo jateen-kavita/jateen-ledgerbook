@@ -292,7 +292,7 @@ test('AI drafts an entry from a note or photo without saving anything',async()=>
   assert.equal(draft.status,200);
   assert.deepEqual({...draft.body},{kind:'debit',amount:45000,date:null,merchant:'swiggy',categoryId:food.id,methodId:upi.id,accountId:ledger.accounts[0].id,destinationId:null,note:'Dinner'});
   assert.equal(sent!.key,'test-key');
-  assert.match(sent!.url,/gemini-flash-latest:generateContent$/);
+  assert.match(sent!.url,/gemini-3\.5-flash-lite:generateContent$/);
   assert.match(sent!.body.contents[0].parts[0].text,/User note: 450 swiggy upi/);
   assert.equal((await call('ledger')).body.entries.length,ledger.entries.length); // nothing was saved
 
@@ -356,7 +356,8 @@ test('AI shows Google’s reason and retries once when Gemini is overloaded',asy
   let calls=0;
   const fake=(async()=>{const reply=replies[Math.min(calls++,replies.length-1)];return new Response(JSON.stringify(reply.body),{status:reply.status});}) as unknown as typeof fetch;
   const error=await draftEntry({key:'k',fetch:fake},ledger,{text:'450'}).catch(e=>e);
-  assert.equal(calls,3); // main model, the lighter model, then the main model once more
+  assert.equal(calls,2);
+  assert.equal(error.status,503);
   assert.match(error.message,/503: The model is overloaded/);
   calls=0; replies.splice(0,2,{status:503,body:{error:{message:'busy'}}},{status:200,body:{candidates:[{content:{parts:[{text:'{"kind":"debit","amount_rupees":450,"merchant":"","note":""}'}]}}]} as any});
   const ok=await draftEntry({key:'k',fetch:fake},ledger,{text:'450'});
@@ -370,13 +371,14 @@ test('AI switches to the fallback model when the main one is overloaded',async()
   const urls:string[]=[];
   const fake=(async(url:string)=>{
     urls.push(url);
-    if(url.includes('gemini-flash-latest'))return new Response(JSON.stringify({error:{message:'This model is currently experiencing high demand.'}}),{status:503});
+    if(url.includes('gemini-3.5-flash-lite'))return new Response(JSON.stringify({error:{message:'This model is currently experiencing high demand.'}}),{status:503});
     return new Response(JSON.stringify({candidates:[{content:{parts:[{text:'{"kind":"debit","amount_rupees":450,"merchant":"Swiggy","note":""}'}]}}]}),{status:200});
   }) as unknown as typeof fetch;
   const draft=await draftEntry({key:'k',fetch:fake},ledger,{text:'450 swiggy'});
   assert.equal(draft.amount,45000);
-  assert.equal(urls.length,2); // busy main model, then straight to the lighter one
-  assert.match(urls[1],/gemini-flash-lite-latest/);
+  assert.equal(urls.length,2);
+  assert.match(urls[0],/gemini-3\.5-flash-lite/);
+  assert.match(urls[1],/gemini-flash-latest/);
 });
 test('AI listens to a voice note and returns what it heard',async()=>{
   const {draftEntry}=await import('../server/ai');
@@ -395,14 +397,27 @@ test('AI listens to a voice note and returns what it heard',async()=>{
 test('AI gives up within its time budget when Gemini is slow',async()=>{
   const {draftEntry}=await import('../server/ai');
   const ledger:Ledger={accounts:[],categories:[],methods:[],entries:[],defaultId:null};
-  const slow=((_url:string,init:RequestInit)=>new Promise((_,fail)=>init.signal?.addEventListener('abort',()=>fail(Object.assign(new Error('timeout'),{name:'TimeoutError'}))))) as unknown as typeof fetch;
+  let calls=0;
+  let recovered=false;
+  const slow:typeof fetch=async(_url,init)=>{
+    calls++;
+    if(recovered&&calls===2)return Response.json({candidates:[{content:{parts:[{text:'{"kind":"debit","amount_rupees":450}'}]}}]});
+    return new Promise((_,fail)=>init?.signal?.addEventListener('abort',()=>fail(init.signal!.reason),{once:true}));
+  };
   const started=Date.now();
   const keepAlive=setInterval(()=>{},100); // the timeout timers alone don't keep the test runner waiting
-  const error=await draftEntry({key:'k',fetch:slow,budgetMs:1200},ledger,{text:'450'}).catch(e=>e);
-  clearInterval(keepAlive);
-  assert.ok(Date.now()-started<4000);
-  assert.equal(error.status,503);
-  assert.match(error.message,/took too long/);
+  try{
+    const error=await draftEntry({key:'k',fetch:slow,budgetMs:500},ledger,{text:'450'}).catch(e=>e);
+    assert.ok(Date.now()-started<2000);
+    assert.equal(calls,2);
+    assert.equal(error.status,504);
+    assert.match(error.message,/took too long/);
+    calls=0;
+    recovered=true;
+    const draft=await draftEntry({key:'k',fetch:slow,budgetMs:500},ledger,{text:'450'});
+    assert.equal(calls,2);
+    assert.equal(draft.amount,45000);
+  }finally{clearInterval(keepAlive);}
 });
 test('Ask your ledger answers with exact numbers and explains what it can’t answer',async()=>{
   const {answerQuestion,periodLabel}=await import('../shared/ask');

@@ -8,15 +8,13 @@ import {answerQuestion,askMetrics,unsupportedAnswer,type AskAnswer} from '../sha
  * here. Names from Gemini are matched back to Jateen's own categories, methods and banks.
  */
 export type AiConfig={key?:string;model?:string;fallbackModel?:string;fetch?:typeof fetch;
-  /** Total time for all Gemini attempts. Netlify stops functions after ~10 s, so the live server uses 9 s. */
+  /** Total time for both Gemini attempts. */
   budgetMs?:number};
 export type Draft={kind:Kind;amount:number|null;date:string|null;merchant:string;
   categoryId:string|null;methodId:string|null;accountId:string|null;destinationId:string|null;note:string;heard?:string};
 
-// "gemini-flash-latest" always points at Google's current Flash model; set GEMINI_MODEL to pin another.
-export const defaultModel='gemini-flash-latest';
-// Used when the main model is overloaded; set GEMINI_FALLBACK_MODEL to change it.
-export const defaultFallback='gemini-flash-lite-latest';
+export const defaultModel='gemini-3.5-flash-lite';
+export const defaultFallback='gemini-flash-latest';
 const imageTypes=['image/jpeg','image/png','image/webp','image/heic','image/heif'];
 const audioTypes=['audio/wav','audio/x-wav','audio/aac','audio/mp4','audio/m4a','audio/mpeg','audio/mp3','audio/ogg','audio/webm','audio/flac'];
 const maxImageChars=5_500_000; // base64 characters (~4 MB image)
@@ -113,60 +111,51 @@ function inputs(body:Record<string,unknown>,intro:string,{allowImage}:{allowImag
   return {parts,hasAudio};
 }
 
-/**
- * Asks Gemini for a JSON answer matching `responseSchema`. Main model first; if it's busy or slow,
- * switch straight to the lighter model, then try the main one once more if there's still time.
- * All attempts stay within the time budget. Errors carry Google's own reason.
- */
+type GeminiResponse={error?:{message?:string;status?:string};candidates?:{content?:{parts?:{text?:string}[]}}[]};
+
 async function generate(config:AiConfig,parts:Record<string,unknown>[],responseSchema:object):Promise<Record<string,unknown>> {
   check(config.key,'AI isn’t set up yet. Add GEMINI_API_KEY in Netlify and redeploy.',503);
   const primary=config.model?.trim()||defaultModel;
   const fallback=config.fallbackModel?.trim()||defaultFallback;
-  const deadline=Date.now()+(config.budgetMs??9000);
+  const budget=config.budgetMs??20_000;
+  const deadline=Date.now()+budget;
+  const body=JSON.stringify({contents:[{role:'user',parts}],generationConfig:{temperature:0.1,responseMimeType:'application/json',responseSchema}});
   let model=primary;
-  const call=(name:string)=>{
-    const remaining=deadline-Date.now();
-    return (config.fetch??fetch)(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(name)}:generateContent`,{
-      method:'POST',
-      headers:{'Content-Type':'application/json','x-goog-api-key':config.key!},
-      body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{temperature:0.1,responseMimeType:'application/json',responseSchema}}),
-      signal:AbortSignal.timeout(Math.max(1000,remaining)),
-    }).catch(error=>{
-      if((error as Error)?.name==='TimeoutError'||(error as Error)?.name==='AbortError')
-        return new Response(JSON.stringify({error:{message:'Gemini took too long to answer.'}}),{status:504});
-      throw error;
-    });
-  };
-  const busy=(status:number)=>status===500||status===503||status===429||status===504;
-  let response:Response;
-  try {
-    response=await call(model);
-    for(const next of [fallback,primary]) {
-      if(!busy(response.status)||next===model)break;
-      if(deadline-Date.now()<1500)break;
-      console.error(`[ai] ${model} answered ${response.status}; trying ${next}`);
-      model=next;
-      response=await call(model);
+  const call=async(name:string,limit:number)=>{
+    const signal=AbortSignal.timeout(Math.max(0,Math.min(limit,deadline-Date.now())));
+    try{
+      const response=await (config.fetch??fetch)(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(name)}:generateContent`,{
+        method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':config.key!},body,signal,
+      });
+      const data:GeminiResponse|null=await response.json().catch(()=>null);
+      signal.throwIfAborted();
+      return {status:response.ok&&!data?502:response.status,data};
+    }catch(error){
+      if(signal.aborted)return {status:504,data:null};
+      console.error(`[ai] Could not reach ${name}:`,(error as Error)?.message);
+      return {status:502,data:null};
     }
-  } catch(error) {
-    console.error('[ai] Could not reach Gemini:',(error as Error)?.message);
-    check(false,'Couldn’t reach Gemini. Check the internet connection and try again.',502);
-    throw error;
+  };
+  const reasonOf=(data:GeminiResponse|null)=>data?.error?.message??data?.error?.status??'';
+  let response=await call(primary,primary===fallback?budget:Math.min(8_000,Math.floor(budget*.4)));
+  if(fallback!==primary&&[404,429,500,502,503,504].includes(response.status)&&Date.now()<deadline){
+    console.warn(`[ai] ${primary} returned ${response.status}: ${reasonOf(response.data)}; trying ${fallback}`);
+    model=fallback;
+    response=await call(fallback,budget);
   }
-  if(!response.ok){
-    const status=response.status;
-    // Google's own explanation (never includes the key), shown in the app and logged for the server owner.
-    const reason=await response.json().then((body:{error?:{message?:string;status?:string}})=>body?.error?.message??body?.error?.status??'').catch(()=>'');
-    console.error(`[ai] Gemini answered ${status}: ${reason}`);
+  const {status,data}=response;
+  if(status<200||status>=300){
+    const reason=reasonOf(data);
+    console.error(`[ai] ${model} returned ${status}: ${reason}`);
     const detail=reason?` (${status}: ${reason.slice(0,180)})`:` (${status})`;
-    check(status!==429,'Gemini is busy or the free limit was reached. Try again in a minute.'+detail,429);
-    check(status!==504&&status!==503&&status!==500,'Gemini is very busy right now. Try again in a minute.'+detail,503);
+    check(status!==429,'Gemini’s request or usage limit was reached. Try again in a minute.'+detail,429);
+    check(status!==504,'Gemini took too long to answer. Try again.'+detail,504);
+    check(status!==503&&status!==500,'Gemini is busy right now. Try again in a minute.'+detail,503);
     check(status!==404,`Gemini model "${model}" was not found. Set GEMINI_MODEL to a current model.`+detail,502);
     check(status!==400&&status!==401&&status!==403,'Gemini rejected the request. Check the API key and that the Gemini API is enabled for its project.'+detail,502);
     check(false,'Gemini is unavailable right now. Try again.'+detail,502);
   }
-  const result=await response.json() as {candidates?:{content?:{parts?:{text?:string}[]}}[]};
-  const text=result.candidates?.[0]?.content?.parts?.map(part=>part.text??'').join('')??'';
+  const text=data?.candidates?.[0]?.content?.parts?.map(part=>part.text??'').join('')??'';
   let parsed:Record<string,unknown>;
   try{parsed=JSON.parse(text);}catch{parsed={};}
   return parsed&&typeof parsed==='object'?parsed:{};
