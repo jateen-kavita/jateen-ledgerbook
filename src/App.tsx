@@ -174,6 +174,7 @@ function App(){
   },[session.stage]);
   const go=(next:Tab)=>{
     setCategory(null);
+    if(next==='transactions')void refresh();
     if(next===tab)return;
     history.current.push(tab);
     setExportError('');router.setParams({tab:next});
@@ -184,6 +185,7 @@ function App(){
     router.setParams({tab:previous});
   };
   async function refresh(){
+    if(refreshing)return;
     setRefreshing(true);
     try{await session.reload();}finally{setRefreshing(false);}
   }
@@ -248,7 +250,12 @@ function App(){
                 {actual==='accounts'&&<T size={13} tone="muted">Manage the banks tracked in your ledger</T>}
               </View>
               {wide&&!first&&<Button kind="primary" icon={Plus} disabled={!ledger} onPress={add}>Add transaction</Button>}
-            </View>:(actual!=='accounts'||!ledger)&&<PageHeading title={headlines[actual]} action={session.isDemo?<T size={10} tone="teal" weight="medium">Sample data</T>:undefined}/>}
+            </View>:(actual!=='accounts'||!ledger)&&<PageHeading title={headlines[actual]} action={(session.isDemo||Platform.OS==='web'&&actual==='transactions')&&<View style={s.row}>
+              {session.isDemo&&<T size={10} tone="teal" weight="medium">Sample data</T>}
+              {Platform.OS==='web'&&actual==='transactions'&&<Button kind="ghost" icon={RefreshCw} disabled={refreshing} onPress={()=>void refresh()}>
+                {refreshing?'Refreshing…':'Refresh'}
+              </Button>}
+            </View>}/>}
             {exportError&&<Notice>{exportError}</Notice>}
             {session.loadError&&<Notice onRetry={()=>void refresh()}>{ledger?`Showing saved data. ${session.loadError}`:session.loadError}</Notice>}
             {ledger?<>

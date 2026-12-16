@@ -142,9 +142,22 @@ export function useLedgerSession(){
   useEffect(()=>{void boot();},[]);
   useEffect(()=>{
     if(Platform.OS!=='web'||stage!=='active')return;
-    const onVisible=()=>{if(document.visibilityState==='visible')void reload();};
-    document.addEventListener('visibilitychange',onVisible);
-    return ()=>document.removeEventListener('visibilitychange',onVisible);
+    let scheduled:ReturnType<typeof setTimeout>|undefined;
+    const refreshOnReturn=()=>{
+      clearTimeout(scheduled);
+      if(document.visibilityState==='visible'){
+        scheduled=setTimeout(()=>{if(document.visibilityState==='visible')void reload();},75);
+      }
+    };
+    document.addEventListener('visibilitychange',refreshOnReturn);
+    window.addEventListener('focus',refreshOnReturn);
+    window.addEventListener('pageshow',refreshOnReturn);
+    return ()=>{
+      clearTimeout(scheduled);
+      document.removeEventListener('visibilitychange',refreshOnReturn);
+      window.removeEventListener('focus',refreshOnReturn);
+      window.removeEventListener('pageshow',refreshOnReturn);
+    };
   },[stage]);
   useEffect(()=>{
     if(Platform.OS==='web')return;
