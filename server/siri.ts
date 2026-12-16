@@ -1,6 +1,6 @@
-import {inr,isBankPaymentMethod,parsePaise,today,type Ledger} from '../shared/ledger';
-import {check,entryInput,loadLedger,RequestError,writeEntry} from './records';
+import {check,loadLedger,RequestError,writeEntry} from './records';
 import {digest,throttle} from './security';
+import {siriConfirmation,siriEntry} from './siriEntry';
 import type {Database,Query} from './db';
 import {randomBytes,randomUUID} from 'node:crypto';
 
@@ -20,49 +20,6 @@ export async function changeSiriKey(tx:Query,owner:string,enable:boolean) {
     VALUES($1,$2,$3,$4,'infinity','-infinity')
     ON CONFLICT(refresh_hash) DO UPDATE SET access_hash=excluded.access_hash`,[randomUUID(),owner,digest(key),marker(owner)]);
   return {enabled:true,key};
-}
-
-const numberWords='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
-const tensWords='twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
-function spokenRupees(value:string):string|null {
-  const hundred=value.match(/^([a-z]+) hundred(?: (?:and )?(.+))?$/);
-  const head=hundred?numberWords.indexOf(hundred[1]):0;
-  if(hundred&&(head<1||head>9))return null;
-  const rest=hundred?hundred[2]??'':value;
-  if(!rest)return String(head*100);
-  const ones=numberWords.indexOf(rest);
-  if(ones>=0)return String(head*100+ones);
-  const [tens,unit,...extra]=rest.split(/[ -]+/);
-  const tensIndex=tensWords.indexOf(tens);
-  const digit=unit?numberWords.indexOf(unit):0;
-  return tensIndex>=0&&!extra.length&&(!unit||digit>=1&&digit<=9)?String(head*100+(tensIndex+2)*10+digit):null;
-}
-const paymentName=(value:string)=>value.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'').replace(/creditcard$/,'cc');
-const name=(value:string)=>value.toLowerCase().trim();
-function expenseFromSpeech(phrase:string,ledger:Ledger) {
-  const command=phrase.normalize('NFKC').replace(/\s+/g,' ').trim().replace(/[.!?]+$/,'');
-  const parts=command.match(/^(?:(?:add|log|spent|(?:i )?paid)\s+)?(.+?)\s+for\s+(.+?)(?:[,;]\s*|\s+)(?:(?:paid\s+(?:by|with|using))|using|via|on)\s+(.+)$/i);
-  check(parts,'Nothing saved. Say 80 rupees for chai, paid by HDFC CC.');
-  const [,spokenAmount,merchant,spokenMethod]=parts;
-  check(merchant.length<=100,'Nothing saved. Keep the expense description under 100 characters.');
-  const value=spokenAmount.toLowerCase().trim().replace(/^(?:₹|inr\b|rs\.?\s+)/,'').replace(/\s*(?:rupees?|rs\.?|inr)$/,'').trim();
-  const numeric=/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d{1,2})?$/.test(value);
-  const digits=numeric?value.replaceAll(',',''):spokenRupees(value);
-  const amount=digits===null?null:parsePaise(digits);
-  check(amount&&amount>0,'Nothing saved. Say a valid amount in rupees.');
-  const methods=ledger.methods.filter(method=>!method.archived&&paymentName(method.name)===paymentName(spokenMethod));
-  check(methods.length===1,'Nothing saved. Say the full payment method name from Ledgerbook.');
-  const [method]=methods;
-  const categories=ledger.categories.filter(category=>!category.archived&&category.kind==='debit');
-  const previous=ledger.entries.find(entry=>entry.kind==='debit'&&name(entry.merchant)===name(merchant)&&categories.some(category=>category.id===entry.categoryId));
-  const preferred=/^(?:chai|tea|coffee)$/i.test(merchant)?'food':'other';
-  const category=categories.find(item=>item.id===previous?.categoryId)??categories.find(item=>name(item.name)===preferred)??categories.find(item=>name(item.name)==='other');
-  check(category,'Nothing saved. Add an Other spending category in Ledgerbook.');
-  const accounts=ledger.accounts.filter(account=>!account.archived);
-  const account=accounts.find(item=>item.id===ledger.defaultId)??(accounts.length===1?accounts[0]:undefined);
-  check(!isBankPaymentMethod(method)||account,'Nothing saved. Set a default bank in Ledgerbook for this payment method.');
-  const input=entryInput({kind:'debit',amount,date:today(),merchant,categoryId:category.id,methodId:method.id,accountId:account?.id},ledger);
-  return {input,method:method.name,category:category.name};
 }
 
 export async function logSiriExpense(db:Database,authorization:string|null,body:Record<string,unknown>,plain=false) {
@@ -96,9 +53,9 @@ export async function logSiriExpense(db:Database,authorization:string|null,body:
         :"SELECT payload_hash,result FROM requests WHERE owner=$1 AND payload_hash=$2 AND created>=now()-interval '10 seconds' ORDER BY created DESC LIMIT 1",
         [owner,run?requestId:hash]);
       if(saved){check(saved.payload_hash===hash,'Nothing saved. Start a new Shortcut run.',409);return saved.result.confirmation;}
-      const {input,method,category}=expenseFromSpeech(phrase,await loadLedger(tx,owner));
-      const entry=await writeEntry(tx,owner,input);
-      const confirmation=`Logged ${inr(entry.amount)} for ${entry.merchant} using ${method} under ${category}.`;
+      const ledger=await loadLedger(tx,owner);
+      const entry=await writeEntry(tx,owner,siriEntry(phrase,ledger));
+      const confirmation=siriConfirmation(entry,ledger);
       await tx.query('INSERT INTO requests(owner,id,payload_hash,result) VALUES($1,$2,$3,$4)',[owner,requestId,hash,JSON.stringify({confirmation})]);
       return confirmation;
     });

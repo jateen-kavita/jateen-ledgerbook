@@ -28,7 +28,15 @@ API sessions use short-lived opaque access tokens and rotating refresh tokens ba
 
 The original `/v1/siri/expense` JSON endpoint still accepts `spoken` and an optional `run` timestamp. Ledgerbook uses the timestamp to return the original confirmation if the same request is retried. Without a timestamp, both endpoints suppress identical requests received within 10 seconds.
 
-Say **“Hey Siri, log an expense”**, then **“80 rupees for chai, paid by HDFC CC.”** The shortcut reads the outcome aloud. A clear request saves a debit for today. Unrecognized or ambiguous payment methods leave the ledger untouched. Ledgerbook uses the previous category for the same merchant when it can, Food for tea or coffee, and Other for unfamiliar descriptions. Bank-funded payments use the default bank.
+Say **“Hey Siri, log an expense”** and give one transaction. For example:
+
+- “27 rupees for snacks” or “450 for Amazon shopping.” Expenses without a named payment method use your active Cash method.
+- “Received 45,000 salary into HDFC Savings.” Income uses your default bank when you omit the bank name.
+- “Transfer 500 from HDFC Savings to BOI.” Name both banks for a transfer.
+- “Got a refund of 99 from Amazon to HDFC CC.” Name the merchant and where the money went.
+- “Paid my HDFC CC bill of 2,000 from BOI.” Name the card and the bank that paid the bill.
+
+Ledgerbook uses the previous category for the same merchant when it can, and the matching category or Other for unfamiliar descriptions. The response starts with `Logged` after a successful save and explains what detail is needed when the command is incomplete.
 
 ## iPhone Face ID
 

@@ -366,6 +366,24 @@ test('Siri can log one debit, speak the result and keep its key limited to expen
     assert.equal(rawSaved.status,200);
     assert.match(await rawSaved.text(),/^Logged ₹82 for chai using HDFC CC under Food\./);
     assert.equal((await request('ledger','GET',undefined,login.access)).body.entries.length,4);
+    await request('accounts','POST',{name:'HDFC Savings',opening:100000,opened:today()},login.access);
+    await request('accounts','POST',{name:'BOI',opening:100000,opened:today()},login.access);
+    const cases=[
+      ['27rs for so and so','Logged ₹27 for so and so using Cash under Other.'],
+      ['450 for amazon shopping','Logged ₹450 for amazon shopping using Cash under Shopping.'],
+      ['450 Amazon shopping HDFC CC','Logged ₹450 for Amazon shopping using HDFC CC under Shopping.'],
+      ['spent twenty seven on snacks','Logged ₹27 for snacks using Cash under Food.'],
+      ['bought groceries for two hundred and thirty-five rupees via PhonePe','Logged ₹235 for groceries using UPI from HDFC Savings under Groceries.'],
+      ['received salary of ₹45,000 into HDFC Savings','Logged ₹45,000 credit for salary to HDFC Savings under Salary.'],
+      ['transfer 500 from HDFC Savings to BOI','Logged ₹500 transfer from HDFC Savings to BOI.'],
+      ['got a refund of 99 from Amazon to HDFC CC','Logged ₹99 refund for Amazon on HDFC CC under Shopping.'],
+      ['paid my HDFC CC bill of ₹2,000 from BOI','Logged ₹2,000 cc repay on HDFC CC from BOI.'],
+      ['paid electricity bill 700 via Cash','Logged ₹700 for electricity bill using Cash under Bills.'],
+    ];
+    for(const [phrase,message] of cases)assert.equal(await (await raw(phrase)).text(),message,phrase);
+    assert.match(await (await raw('transfer 500 to BOI')).text(),/Nothing saved.*both banks/);
+    assert.match(await (await raw('450 for petrol and 80 for chai')).text(),/Nothing saved.*one transaction/);
+    assert.equal((await request('ledger','GET',undefined,login.access)).body.entries.length,14);
     assert.deepEqual((await request('siri/key','POST',{...keyRequest,enabled:false},login.access)).body,{enabled:false});
     assert.equal((await request('siri/expense','POST',expense,replacement)).status,401);
   }finally{await db.close();}
