@@ -155,7 +155,7 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
       {!!codes.length&&<><T size={13} tone="muted">Save these codes now. Each can reset your password once.</T><Card style={{padding:15,gap:8}}>
         {codes.map(code=><T key={code} weight="mono">{code}</T>)}</Card><Button onPress={()=>open(null)}>Done</Button></>}
       {dialog==='siri'&&<>
-        <T size={13} tone="muted">Apple Shortcuts can log expenses, income, transfers, refunds and card repayments. Keep your key private. You can revoke it here.</T>
+        <T size={13} tone="muted">Apple Shortcuts can log expenses, income, transfers, refunds and card repayments. For bank entries, use the account name or a unique abbreviation. Keep your key private.</T>
         <T size={13} tone="muted">For plain-text Shortcuts, use the /v1/siri/expense-text URL and send the expense text as the File request body.</T>
         {shortcutEnabled===null?<Button disabled={busy} onPress={()=>void siriSettings()}>{busy?'Checking access…':'Check access'}</Button>:shortcutKey?<>
           <T size={13}>Paste this key after Bearer in the Shortcut’s Authorization header. You can copy it while this screen is open.</T>

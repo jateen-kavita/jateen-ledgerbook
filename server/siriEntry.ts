@@ -41,6 +41,8 @@ const methodName=(value:string)=>{
   const key=name(value);
   return /^(?:googlepay|gpay|phonepe|paytm|bhim|upi)$/.test(key)?'upi':key;
 };
+const bankName=(value:string)=>name(value.replace(/\b(?:my|the|banking|accounts?|a\s*\/\s*c)\b/gi,' '))
+  .replace(/^bankofindia/,'boi').replace(/bank(?=saving|current|$)/,'');
 
 export function siriEntry(phrase:string,ledger:Ledger):EntryInput {
   const day=new Date();
@@ -52,10 +54,16 @@ export function siriEntry(phrase:string,ledger:Ledger):EntryInput {
   const methods=ledger.methods.filter(row=>!row.archived);
   const banks=ledger.accounts.filter(row=>!row.archived);
   const defaultBank=banks.find(row=>row.id===ledger.defaultId)??(banks.length===1?banks[0]:undefined);
+  function bankMatches(spoken:string){
+    const wanted=bankName(spoken);
+    const exact=banks.filter(row=>bankName(row.name)===wanted);
+    if(exact.length||!wanted)return exact;
+    return banks.filter(row=>bankName(row.name).replace(/(?:saving|current)$/,'')===wanted);
+  }
   function bank(spoken?:string){
     if(!spoken)return defaultBank;
-    const matches=banks.filter(row=>name(row.name)===name(spoken));
-    check(matches.length===1,'Say the full bank name from Ledgerbook.');
+    const matches=bankMatches(spoken);
+    check(matches.length===1,`Say which bank you mean by ${clean(spoken)}. Use the name shown in Accounts.`);
     return matches[0];
   }
   function method(spoken?:string,cardOnly=false){
@@ -79,13 +87,22 @@ export function siriEntry(phrase:string,ledger:Ledger):EntryInput {
     check(found,`Add an ${income?'Other income':'Other spending'} category in Ledgerbook.`);
     return found;
   }
-  const from=description.match(/\bfrom (.+?)(?=\s+(?:to|into|using|via|with)\s|$)/i)?.[1];
+  const bankLabel=(value:string)=>clean(value.replace(/(?:\s+|^)(?:of|worth|amounting to)\s*$/i,''));
+  const from=description.match(/\bfrom (.+?)(?=\s+(?:to|into|in|using|via|with)\s|$)/i)?.[1];
   const to=description.match(/\b(?:to|into) (.+?)(?=\s+from\s|$)/i)?.[1];
   const make=(fields:Partial<EntryInput> & Pick<EntryInput,'kind'>)=>entryInput({amount,date,...fields},ledger);
 
-  if(/^(?:transfer(?:red)?|mov(?:e|ed))\b/i.test(description)){
-    check(from&&to,'Say both banks, for example transfer 500 from HDFC Savings to BOI.');
-    return make({kind:'transfer',accountId:bank(from)?.id,destinationId:bank(to)?.id});
+  const transferLead=/^(?:was\s+)?(?:transfer(?:red)?|mov(?:e|ed))\b\s*/i;
+  const transfer=transferLead.test(description);
+  const transferDetails=description.replace(transferLead,'');
+  const bankPair=transferDetails.match(/^(.+?)\s+(?:to|into|→)\s+(.+)$/i);
+  if(transfer||bankPair&&bankMatches(bankLabel(bankPair[1])).length===1&&bankMatches(bankLabel(bankPair[2])).length===1){
+    const source=from??bankPair?.[1];
+    const destination=to??bankPair?.[2]??description.match(/\bin (.+?)(?=\s+from\s|$)/i)?.[1];
+    check(source&&destination,'Say both banks, for example transfer 500 from HDFC Savings to BOI.');
+    const sourceBank=bank(bankLabel(source)), destinationBank=bank(bankLabel(destination));
+    check(sourceBank&&destinationBank&&sourceBank.id!==destinationBank.id,'Say two different banks for a transfer.');
+    return make({kind:'transfer',accountId:sourceBank.id,destinationId:destinationBank.id});
   }
   const repayment=description.match(/^(?:paid|pay|(?:cc\s+)?repay(?:ed)?|repaid|settle(?:d)?)\s+(?:my\s+)?(?:to\s+)?(.+?)(?:\s+bill\b|\s+(?=from\s)|$)/i);
   const repayingCard=/^(?:(?:cc\s+)?repay(?:ed)?|repaid|settle(?:d)?)\b/i.test(description)||
@@ -106,10 +123,17 @@ export function siriEntry(phrase:string,ledger:Ledger):EntryInput {
     check(!isBankPaymentMethod(paidVia)||account,'Name the bank where you received the refund.');
     return make({kind:'refund',merchant,categoryId:category(merchant).id,methodId:paidVia.id,accountId:account?.id});
   }
-  if(/^(?:received|got|credit(?:ed)?|income|salary|interest|deposit(?:ed)?|from)\b/i.test(description)||/\b(?:salary|interest) (?:received|credited)\b/i.test(description)){
-    const bankPhrase=description.match(/\b(?:in|into|to)\s+(.+)$/i);
-    const label=clean((bankPhrase?description.slice(0,bankPhrase.index):description).replace(/^(?:received|got|credited?|deposited?|income)\b\s*/i,'').replace(/^from\s+|\s+of\s*$/gi,''));
-    const account=bank(bankPhrase?.[1]);
+  const creditLead=/^(?:(?:was|is)\s+)?(?:received|got|credit(?:ed)?(?!\s+card\b)|income|salary|interest|deposit(?:ed)?|from)\b/i;
+  if(creditLead.test(description)||/\b(?:salary|interest)\s+(?:(?:was|got)\s+)?(?:received|credited|deposited)\b/i.test(description)){
+    const details=description.replace(/^(?:(?:was|is)\s+)?(?:received|got|credit(?:ed)?|deposited?|income)\b\s*/i,'');
+    const bankPhrase=details.match(/(?:^|\s)(?:in|into|to)\s+(.+?)(?=\s+from\s|$)/i);
+    const bankSuffix=bankPhrase?undefined:[0,...Array.from(details.matchAll(/\s+/g),part=>part.index+part[0].length)]
+      .find(index=>bankMatches(bankLabel(details.slice(index))).length>0);
+    const spokenBank=bankPhrase?.[1]??(bankSuffix===undefined?undefined:details.slice(bankSuffix));
+    const bankStart=bankPhrase?.index??0;
+    const label=clean((bankPhrase?`${details.slice(0,bankStart)} ${details.slice(bankStart+bankPhrase[0].length)}`:details.slice(0,bankSuffix))
+      .replace(/^from\s+|\s+(?:(?:was|got)\s+)?(?:of|received|credited|deposited)\s*$/gi,''));
+    const account=bank(spokenBank?bankLabel(spokenBank):undefined);
     check(account,'Name the bank where you received the money.');
     return make({kind:'credit',merchant:label,categoryId:category(label,true).id,accountId:account.id});
   }

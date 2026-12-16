@@ -375,15 +375,23 @@ test('Siri can log one debit, speak the result and keep its key limited to expen
       ['spent twenty seven on snacks','Logged ₹27 for snacks using Cash under Food.'],
       ['bought groceries for two hundred and thirty-five rupees via PhonePe','Logged ₹235 for groceries using UPI from HDFC Savings under Groceries.'],
       ['received salary of ₹45,000 into HDFC Savings','Logged ₹45,000 credit for salary to HDFC Savings under Salary.'],
+      ['I received 500 in my HDFC bank account','Logged ₹500 credit to HDFC Savings under Other income.'],
+      ['500 was credited into Bank of India','Logged ₹500 credit to BOI under Other income.'],
+      ['credit 999 BOI','Logged ₹999 credit to BOI under Other income.'],
       ['transfer 500 from HDFC Savings to BOI','Logged ₹500 transfer from HDFC Savings to BOI.'],
+      ['transferred 750 from HDFC to Bank of India','Logged ₹750 transfer from HDFC Savings to BOI.'],
+      ['moved 900 to my HDFC account from BOI','Logged ₹900 transfer from BOI to HDFC Savings.'],
+      ['1200 BOI to HDFC','Logged ₹1,200 transfer from BOI to HDFC Savings.'],
       ['got a refund of 99 from Amazon to HDFC CC','Logged ₹99 refund for Amazon on HDFC CC under Shopping.'],
       ['paid my HDFC CC bill of ₹2,000 from BOI','Logged ₹2,000 cc repay on HDFC CC from BOI.'],
       ['paid electricity bill 700 via Cash','Logged ₹700 for electricity bill using Cash under Bills.'],
     ];
     for(const [phrase,message] of cases)assert.equal(await (await raw(phrase)).text(),message,phrase);
     assert.match(await (await raw('transfer 500 to BOI')).text(),/Nothing saved.*both banks/);
+    assert.match(await (await raw('transfer 500 from HDFC Bank to HDFC Savings')).text(),/Nothing saved.*different banks/);
+    assert.match(await (await raw('credit 500 into unknown bank')).text(),/Nothing saved.*bank you mean/);
     assert.match(await (await raw('450 for petrol and 80 for chai')).text(),/Nothing saved.*one transaction/);
-    assert.equal((await request('ledger','GET',undefined,login.access)).body.entries.length,14);
+    assert.equal((await request('ledger','GET',undefined,login.access)).body.entries.length,20);
     assert.deepEqual((await request('siri/key','POST',{...keyRequest,enabled:false},login.access)).body,{enabled:false});
     assert.equal((await request('siri/expense','POST',expense,replacement)).status,401);
   }finally{await db.close();}
