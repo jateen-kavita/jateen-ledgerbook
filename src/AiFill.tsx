@@ -5,12 +5,12 @@ import {IOSOutputFormat,AudioQuality,requestRecordingPermissionsAsync,setAudioMo
 import * as ImagePicker from 'expo-image-picker';
 import {ImageManipulator,SaveFormat} from 'expo-image-manipulator';
 import {LinearGradient} from 'expo-linear-gradient';
-import {CalendarDays,Camera,CheckCircle2,ImageIcon,Info,MessageCircleQuestion,Mic,PenLine,Search,ShieldCheck,Sparkles,Square} from 'lucide-react-native';
-import type {EntryDraft} from '../shared/ledger';
+import {ArrowUpRight,CalendarDays,Camera,CheckCircle2,CreditCard,ImageIcon,Info,MessageCircleQuestion,Mic,PenLine,Search,ShieldCheck,Sparkles,Square} from 'lucide-react-native';
+import {inr,isCreditCardMethod,monthSummary,transactionRows,type EntryDraft,type Ledger} from '../shared/ledger';
 import type {AskAnswer} from '../shared/ask';
 import {ApiError,errorText,type LedgerClient} from './client';
 import {playSound} from './sounds';
-import {Button,Card,FadeIn,Label,Notice,PressScale,Segments,T,dark,font,s,stagger,useReducedMotion,useTheme} from './ui';
+import {Button,Card,FadeIn,Label,Notice,PressScale,Raised,Segments,T,Well,dark,depth,font,paymentColor,s,stagger,useReducedMotion,useTheme} from './ui';
 
 export type AiDraft=EntryDraft;
 
@@ -98,6 +98,37 @@ const steps=[
   {icon:CheckCircle2,title:'See it logged',detail:'Anything off? Fix it from Transactions like any entry.'},
 ];
 
+/** This month's spend pulse, worked out on the phone from the ledger (no AI call). */
+function SpendPulse({ledger}:{ledger:Ledger}) {
+  const c=useTheme();
+  const summary=monthSummary(ledger);
+  const month=new Intl.DateTimeFormat('en-IN',{month:'long',timeZone:'UTC'}).format(new Date(summary.start+'T00:00:00Z'));
+  const rows=transactionRows(ledger,{start:summary.start,end:summary.end}).filter(row=>row.kind==='debit'&&!row.repaymentSide);
+  const top=summary.topCategory;
+  const category=top?ledger.categories.find(x=>x.id===top.id):undefined;
+  const merchants=new Map<string,number>();
+  for(const row of rows)if(top&&row.categoryId===top.id&&row.merchant)merchants.set(row.merchant,(merchants.get(row.merchant)??0)+row.amount);
+  const leaders=[...merchants].sort((a,b)=>b[1]-a[1]).slice(0,2);
+  const cards=new Map<string,number>();
+  for(const row of rows){const method=ledger.methods.find(x=>x.id===row.methodId);if(method&&isCreditCardMethod(method))cards.set(method.name,(cards.get(method.name)??0)+row.amount);}
+  const topCard=[...cards].sort((a,b)=>b[1]-a[1])[0];
+  return <Card raised style={{padding:16,gap:12,borderRadius:24}}>
+    <View style={[s.row,{gap:10}]}>
+      <Raised kind="copper" style={{width:38,height:38,borderRadius:13,alignItems:'center',justifyContent:'center'}}><Sparkles size={18} color={dark.text}/></Raised>
+      <View style={{flex:1}}><Label>{month} spend pulse</Label><T size={16} weight="bold">Ask about your {month} spending</T></View>
+    </View>
+    <T size={14} style={{lineHeight:21}}>
+      {rows.length?`You spent ${inr(summary.spent)} across ${rows.length} ${rows.length===1?'entry':'entries'} so far.`:`No spending logged in ${month} yet.`}
+      {category&&top?` ${category.name} accounts for ${top.share}% (${inr(top.amount)})`:''}
+      {category&&top&&leaders.length?`, driven by ${leaders.map(([name,amount])=>`${name} (${inr(amount)})`).join(' and ')}.`:category&&top?'.':''}
+    </T>
+    {topCard&&<Well style={[s.between,{paddingHorizontal:12,paddingVertical:10}]}>
+      <View style={[s.row,{gap:8}]}><CreditCard size={16} color={c.muted}/><T size={12} tone="muted">Top card used</T></View>
+      <T size={13} weight="mono" style={{color:paymentColor(topCard[0],c)}}>{topCard[0]} · {inr(topCard[1])}</T>
+    </Well>}
+  </Card>;
+}
+const prompts=['How much did I spend this month?','Compare my Food spend on credit cards vs UPI','What are my recurring subscriptions?'];
 /** The "Log with AI" tab: a note or a photo of a bill / UPI screenshot becomes a pre-filled entry to review. */
 type Answer=AskAnswer&{question?:string};
 /** The answer to an "Ask" question: what was asked, the exact answer, the period and the matching entries. */
@@ -128,7 +159,7 @@ function AnswerCard({answer,onOpenEntry}:{answer:Answer;onOpenEntry:(id:string)=
   </Card></FadeIn>;
 }
 
-export function AiScreen({client,onDraft,onOpenEntry}:{client:LedgerClient;onDraft:(draft:AiDraft)=>Promise<void>;onOpenEntry:(id:string)=>void}) {
+export function AiScreen({client,ledger,onDraft,onOpenEntry}:{client:LedgerClient;ledger?:Ledger;onDraft:(draft:AiDraft)=>Promise<void>;onOpenEntry:(id:string)=>void}) {
   const c=useTheme();
   const [text,setText]=useState('');
   const [busy,setBusy]=useState<'text'|'photo'|'voice'|null>(null);
@@ -188,14 +219,12 @@ export function AiScreen({client,onDraft,onOpenEntry}:{client:LedgerClient;onDra
     </PressScale>;
   };
   return <View style={{gap:16}}>
-    <FadeIn><LinearGradient colors={c===dark?['#2B2240','#1E1B26',c.surface]:['#EEE6FF','#F6F1FF',c.surface]} start={{x:0,y:0}} end={{x:1,y:1}}
-      style={{borderRadius:18,borderWidth:1,borderColor:c.netFlow+'55',padding:18,gap:10}}>
+    <FadeIn><LinearGradient colors={c===dark?['#2A1C15','#191D25',c.surface]:['#FBEDE4','#FFFFFF',c.surface]} start={{x:0,y:0}} end={{x:1,y:1}}
+      style={{borderRadius:24,borderWidth:1,borderColor:c.copper+'44',padding:18,gap:10,boxShadow:depth(c).card.shadow}}>
       <View style={[s.row,{gap:8}]}>
-        <View style={{width:36,height:36,borderRadius:11,alignItems:'center',justifyContent:'center',backgroundColor:c.netFlow+'2E',borderWidth:1,borderColor:c.netFlow+'66'}}>
-          <Sparkles size={19} color={c.netFlow}/>
-        </View>
-        <View style={{paddingHorizontal:8,paddingVertical:3,borderRadius:10,backgroundColor:c.netFlow}}><T size={10} weight="bold" tone="ink">POWERED BY GEMINI</T></View>
-        <View style={{paddingHorizontal:7,paddingVertical:2,borderRadius:10,borderWidth:1,borderColor:c.netFlow}}><T size={10} weight="bold" tone="netFlow">BETA</T></View>
+        <Raised kind="copper" style={{width:36,height:36,borderRadius:12,alignItems:'center',justifyContent:'center'}}><Sparkles size={18} color={dark.text}/></Raised>
+        <Well small style={{paddingHorizontal:9,paddingVertical:3,borderRadius:10}}><T size={10} weight="bold" style={{color:c.copper,letterSpacing:.6}}>POWERED BY GEMINI</T></Well>
+        <Well small style={{paddingHorizontal:8,paddingVertical:3,borderRadius:10}}><T size={10} weight="bold" style={{color:c.text,letterSpacing:.6}}>BETA</T></Well>
       </View>
       <T size={24} weight="display" style={{letterSpacing:-.5}}>{mode==='log'?'Log expenses in seconds':'Ask about your money'}</T>
       <T size={13} tone="muted">{mode==='log'
@@ -206,14 +235,14 @@ export function AiScreen({client,onDraft,onOpenEntry}:{client:LedgerClient;onDra
     <FadeIn delay={stagger(1,70)}><Card style={{padding:14,gap:12}}>
       <View style={{flexDirection:'row'}}>
         <Segments rounded value={mode} onChange={next=>{if(busy||voice.recording)return;setMode(next);setError('');setRetry(null);}}
-          items={[{key:'log',label:'Log an expense',color:c.netFlow},{key:'ask',label:'Ask a question',color:c.netFlow}]}/>
+          items={[{key:'log',label:'Log an expense',color:c.copper},{key:'ask',label:'Ask a question',color:c.copper}]}/>
       </View>
       <View>
         <TextInput accessibilityLabel={mode==='log'?'Describe the transaction':'Ask a question'} value={voice.recording||voice.sending?'':text}
           onChangeText={next=>{setText(next);setError('');setRetry(null);}} editable={!busy&&!voice.recording} multiline maxLength={500}
           placeholder={voice.recording||voice.sending?'':mode==='log'?'Describe the payment, or tap the mic to speak':'e.g. How much did I spend in December?'} placeholderTextColor={c.dim} textAlignVertical="top"
-          style={{minHeight:92,padding:12,paddingRight:52,borderRadius:12,borderWidth:1,borderColor:voice.recording?c.coral+'99':text?c.netFlow+'88':c.border,
-            backgroundColor:c.raised,color:c.text,fontFamily:font.regular,fontSize:15}}/>
+          style={{minHeight:92,padding:14,paddingRight:52,borderRadius:18,borderWidth:1,borderColor:voice.recording?c.coral+'99':text?c.copper+'88':depth(c).well.border,
+            backgroundColor:c.well,boxShadow:depth(c).well.shadow,color:c.text,fontFamily:font.regular,fontSize:15}}/>
         {(voice.recording||voice.sending)&&<View pointerEvents="none" style={{position:'absolute',left:14,top:12,right:56,gap:3}}>
           <T size={14} weight="bold" style={{color:voice.recording?c.coral:c.text}}>{voice.recording?`Listening… 0:${String(voice.seconds).padStart(2,'0')}`:mode==='log'?'Logging what you said…':'Working out the answer…'}</T>
           {voice.recording&&<T size={12} tone="muted">Speak naturally, then tap ■ to stop.</T>}
@@ -230,6 +259,15 @@ export function AiScreen({client,onDraft,onOpenEntry}:{client:LedgerClient;onDra
       {mode==='ask'&&<T size={11} tone="dim">Ask about totals, merchants, categories, bank balances or credit cards, for any period.</T>}
     </Card></FadeIn>
 
+    {mode==='ask'&&!answer&&<FadeIn delay={stagger(2,70)} style={{gap:10}}>
+      {ledger&&<SpendPulse ledger={ledger}/>}
+      <Label>Quick prompts</Label>
+      {prompts.map(prompt=><PressScale key={prompt} accessibilityRole="button" disabled={!!busy||voice.recording} onPress={()=>void ask({text:prompt})} scale={.98}>
+        <Raised kind="tactile" style={[s.between,{paddingHorizontal:14,paddingVertical:12,borderRadius:18,gap:10}]}>
+          <T size={13} weight="medium" style={{flex:1}}>{prompt}</T><ArrowUpRight size={16} color={c.copper}/>
+        </Raised>
+      </PressScale>)}
+    </FadeIn>}
     {mode==='ask'&&error&&<Notice onRetry={busy||voice.recording?undefined:retry??undefined}>{error}</Notice>}
     {mode==='ask'&&answer&&<AnswerCard answer={answer} onOpenEntry={onOpenEntry}/>}
     {mode==='log'&&<FadeIn delay={stagger(2,70)} style={{gap:10}}>
@@ -247,9 +285,9 @@ export function AiScreen({client,onDraft,onOpenEntry}:{client:LedgerClient;onDra
     {mode==='log'&&<FadeIn delay={stagger(3,70)}><Card style={{padding:14,gap:12}}>
       <Label>How it works</Label>
       {steps.map(({icon:Icon,title,detail},index)=><View key={title} style={[s.row,{gap:12,alignItems:'flex-start'}]}>
-        <View style={{width:30,height:30,borderRadius:15,alignItems:'center',justifyContent:'center',backgroundColor:c.raised,borderWidth:1,borderColor:c.border}}>
-          <T size={12} weight="bold" tone="accent">{index+1}</T>
-        </View>
+        <Well small style={{width:30,height:30,borderRadius:15,alignItems:'center',justifyContent:'center'}}>
+          <T size={12} weight="bold" style={{color:c.copper}}>{index+1}</T>
+        </Well>
         <View style={{flex:1,gap:2}}><View style={[s.row,{gap:6}]}><Icon size={14} color={c.muted}/><T size={13} weight="bold">{title}</T></View><T size={12} tone="muted">{detail}</T></View>
       </View>)}
     </Card></FadeIn>}

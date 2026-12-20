@@ -8,6 +8,6 @@ import {SpaceGrotesk_700Bold} from '@expo-google-fonts/space-grotesk/700Bold';
 import {View} from 'react-native';
 export default function Layout(){
   const [loaded,error]=useFonts({Geist:Geist_400Regular,GeistMedium:Geist_500Medium,GeistBold:Geist_600SemiBold,GeistMono:GeistMono_500Medium,SpaceBold:SpaceGrotesk_700Bold});
-  if(!loaded&&!error)return <View style={{flex:1,backgroundColor:'#111315'}}/>;
-  return <Stack screenOptions={{headerShown:false,animation:'none',contentStyle:{backgroundColor:'#111315'}}}/>;
+  if(!loaded&&!error)return <View style={{flex:1,backgroundColor:'#0E1014'}}/>;
+  return <Stack screenOptions={{headerShown:false,animation:'none',contentStyle:{backgroundColor:'#0E1014'}}}/>;
 }

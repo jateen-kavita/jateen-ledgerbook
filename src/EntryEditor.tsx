@@ -2,10 +2,11 @@ import React,{useEffect,useRef,useState} from 'react';
 import {Animated,Platform,Pressable,ScrollView,Text,TextInput,View,type TextStyle} from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
-import {CalendarDays,CreditCard,Delete,RotateCcw,Sparkles,X} from 'lucide-react-native';
+import {ArrowRight,CalendarDays,ChevronDown,ChevronUp,CreditCard,Delete,Landmark,Link2,RotateCcw,Sparkles,Tags,X} from 'lucide-react-native';
+import {LinearGradient} from 'expo-linear-gradient';
 import {amountInWords,dateLabel,groupAmountInput,inr,isBankPaymentMethod,isCreditCardMethod,kinds,parsePaise,today,validDate,type Entry,type EntryInput,type Kind,type Ledger} from '../shared/ledger';
 import {ApiError,errorText,LedgerClient} from './client';
-import {Button,Chip,DateField,FadeIn,FullScreen,IconButton,Label,Notice,PaymentMethodRow,Segments,T,categoryIcon,dark,font,s,useReducedMotion,useTheme,useToast} from './ui';
+import {Button,Card,Chip,DateField,FadeIn,FullScreen,IconButton,Label,Notice,PressScale,Raised,Segments,T,Well,categoryIcon,depth,font,paymentColor,s,useReducedMotion,useTheme,useToast} from './ui';
 import {SlideToSave} from './SlideToSave';
 import type {AiDraft} from './AiFill';
 
@@ -128,11 +129,11 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,draft,on
   }
   const close=()=>{if(!sending.current&&!uncertain&&!slideDragging)onClose();};
   const selectableKind=kind==='refund'||kind==='settlement'?'credit':kind;
-  const tone=selectableKind==='credit'?'teal':selectableKind==='transfer'?'accent':'coral';
+  const tone=selectableKind==='credit'?'teal':selectableKind==='transfer'?'accent':'copper';
   const context=kind==='debit'||kind==='settlement'?selectedMethod?.name:kind==='credit'?selectedCategory?.name:undefined;
-  const types=[{key:'debit',label:'Debit',color:dark.coral},{key:'credit',label:'Credit',color:dark.teal},{key:'transfer',label:'Transfer',color:dark.accent}] as const;
+  const types=[{key:'debit',label:'Debit',color:c.copper},{key:'credit',label:'Credit',color:c.teal},{key:'transfer',label:'Transfer',color:c.accent}] as const;
   const header=<View style={[s.row,{gap:6}]}>
-    <IconButton icon={CalendarDays} color={showDate?c.accent:c.teal} label={`Transaction date, ${dateLabel(date,true)}`} onPress={()=>{if(!editLocked)setShowDate(!showDate);}}/>
+    <IconButton icon={CalendarDays} color={showDate?c.copper:c.accent} label={`Transaction date, ${dateLabel(date,true)}`} onPress={()=>{if(!editLocked)setShowDate(!showDate);}}/>
     <Segments items={types}
       value={selectableKind} onChange={setType} rounded/>
     <IconButton icon={X} color={c.coral} label={entry?'Close edit transaction':'Close quick entry'} onPress={close}/>
@@ -145,75 +146,127 @@ export function EntryEditor({ledger,client,entry,initial='debit',source,draft,on
     pop.setValue(1.06);
     Animated.spring(pop,{toValue:1,useNativeDriver:Platform.OS!=='web',speed:30,bounciness:10}).start();
   },[value,kind]);
-  const amountStyle:TextStyle={width:'100%',color:value?c.text:c.dim,fontFamily:font.display,
+  const accent=c[tone];
+  const amountStyle:TextStyle={flexShrink:1,color:value?c.text:c.dim,fontFamily:font.display,letterSpacing:-.8,
     fontVariant:['tabular-nums'],textAlign:'center',
-    fontSize:Math.min(48,Math.floor(amountWidth/((Math.max(1,displayAmount.length)+1.5)*.72)))};
+    fontSize:Math.max(28,Math.min(48,Math.floor(amountWidth/((Math.max(1,displayAmount.length)+.5)*.62))))};
+  const dayText=date===today()?`${dateLabel(date)} · Today`:dateLabel(date,true);
+  // The pickers sit behind compact trigger pills; tapping one opens its drawer (one at a time).
+  const [drawer,setDrawer]=useState<string|null>(null);
+  type Section={key:string;icon:typeof X;label:string;title:string;color:string;content:React.ReactNode};
+  const sections:Section[]=[];
+  if(kind==='debit'||kind==='refund')sections.push({key:'method',icon:CreditCard,title:'Payment method',
+    label:selectedMethod?.name??'Payment',color:selectedMethod?paymentColor(selectedMethod.name,c):c.muted,
+    content:<View style={[s.wrap,{gap:6}]}>
+      {activeMethods.map(x=><Chip key={x.id} label={x.name} color={paymentColor(x.name,c)} selected={method===x.id}
+        onPress={()=>{if(!editLocked){chooseMethod(x.id);setDrawer(null);}}}/>)}
+    </View>});
+  if(kind!=='transfer')sections.push({key:'category',icon:kind==='refund'?RotateCcw:kind==='settlement'?CreditCard:categoryIcon(selectedCategory?.name)??Tags,
+    title:selectableKind==='credit'?'Credit type':'Category',color:accent,
+    label:kind==='refund'?'Refund':kind==='settlement'?'CC Repay':selectedCategory?.name??'Category',
+    content:<View style={[s.wrap,{gap:6}]}>
+      {(selectableKind==='credit'?ledger.categories.filter(x=>(!x.archived||x.id===entry?.categoryId)&&x.kind==='credit'):activeCategories).map(x=>
+        <Chip key={x.id} label={x.name} icon={categoryIcon(x.name)} color={accent} selected={(kind==='debit'||kind==='credit')&&category===x.id}
+          onPress={()=>{if(!editLocked){if(selectableKind==='credit')setType('credit');setCategory(x.id);setDrawer(null);}}}/>)}
+      {selectableKind==='credit'&&<Chip label="Refund" icon={RotateCcw} color={c.teal} selected={kind==='refund'} onPress={()=>{if(kind!=='refund')setType('refund');}}/>}
+      {selectableKind==='credit'&&<Chip label="CC Repay" icon={CreditCard} color={c.teal} selected={kind==='settlement'} onPress={()=>setType('settlement')}/>}
+    </View>});
+  if(kind==='settlement'){
+    const card=repayCards.find(item=>item.id===repayCard);
+    sections.push({key:'card',icon:CreditCard,title:'Credit card',label:card?.name??'Card',color:card?paymentColor(card.name,c):c.muted,
+      content:repayCards.length?<View style={[s.wrap,{gap:6}]}>
+        {repayCards.map(x=><Chip key={x.id} label={x.name} color={paymentColor(x.name,c)} selected={repayCard===x.id}
+          onPress={()=>{if(!editLocked){setRepayCard(x.id);setDrawer(null);}}}/>)}
+      </View>
+        :<T size={12} tone="muted">Add a credit card payment method in Settings.</T>});
+  }
+  if(bankShown)sections.push({key:'bank',icon:Landmark,title:kind==='transfer'?'From bank':kind==='refund'?'Receiving bank':'Bank A/C',color:c.accent,
+    label:available.find(x=>x.id===bank)?.name??(kind==='refund'||wasUntracked?'Outside banks':'Bank'),
+    content:<View style={[s.wrap,{gap:6}]}>
+      {(kind==='refund'||wasUntracked)&&<Chip label="Outside tracked banks" selected={!bank} onPress={()=>{if(!editLocked){setBank('');setDrawer(null);}}}/>}
+      {available.map(x=><Chip key={x.id} label={x.name} selected={bank===x.id} onPress={()=>{if(!editLocked){setBank(x.id);setDrawer(null);}}}/>)}
+    </View>});
+  if(kind==='transfer')sections.push({key:'to',icon:ArrowRight,title:'To bank',color:c.accent,label:available.find(x=>x.id===destination)?.name??'To bank',
+    content:<View style={[s.wrap,{gap:6}]}>
+      {available.filter(x=>x.id!==bank).map(x=><Chip key={x.id} label={x.name} selected={destination===x.id} onPress={()=>{if(!editLocked){setDestination(x.id);setDrawer(null);}}}/>)}
+    </View>});
+  if(kind==='refund')sections.push({key:'link',icon:Link2,title:linked?'Linked expense':'Original expense',color:c.teal,label:linked?'Linked':'Link expense',
+    content:<View style={{gap:8}}>
+      {!linked&&<><Label>Expense category</Label><View style={[s.wrap,{gap:6}]}>{activeCategories.map(x=><Chip key={x.id} label={x.name} icon={categoryIcon(x.name)} color={c.teal}
+        selected={category===x.id} onPress={()=>{if(!editLocked)setCategory(x.id);}}/>)}</View></>}
+      <Button onPress={()=>setShowRefunds(!showRefunds)}>{linked?`Linked to ${linked.merchant||linked.reference}`:'Link original expense'}</Button>
+      {showRefunds&&<ScrollView style={{maxHeight:150}} nestedScrollEnabled contentContainerStyle={{gap:6}}>
+        <Chip label="No linked expense" selected={!refund} onPress={()=>{if(!editLocked){setRefund('');setShowRefunds(false);}}}/>
+        {ledger.entries.filter(x=>x.kind==='debit').map(x=><Chip key={x.id} label={`${x.merchant||x.reference} · ${inr(x.amount)} · ${dateLabel(x.date)}`} selected={x.id===refund} onPress={()=>{if(!editLocked){setRefund(x.id);setShowRefunds(false);}}}/>)}
+      </ScrollView>}
+    </View>});
+  const openSection=sections.find(section=>section.key===drawer);
+  const d=depth(c);
   return <FullScreen onClose={close} header={header} scrollEnabled={!slideDragging} enter="slideUp">
     {showDate&&<DateField label="Transaction date" value={date} onChange={next=>{if(!editLocked)setDate(next);}} onDismiss={()=>setShowDate(false)}/>}
-    <View style={{flexGrow:1,justifyContent:'space-evenly',gap:19,paddingVertical:12}}>
-    <View style={{gap:7,alignItems:'center'}}>
-      <FadeIn key={kind} offset={6} duration={220}><Label tone={tone}>{kind==='debit'?'Log expense':`Log ${kinds[kind].toLowerCase()}`}{context?` · ${context}`:''}</Label></FadeIn>
-      <Animated.View onLayout={event=>setAmountWidth(event.nativeEvent.layout.width)} style={{width:'100%',minHeight:52,justifyContent:'center',transform:[{scale:pop}]}}>
-        {Platform.OS==='web'?
-          <TextInput accessibilityLabel="Amount" editable={!editLocked} inputMode="decimal" value={value?`₹${displayAmount}`:''}
-            placeholder="₹0" placeholderTextColor={c.dim} selectTextOnFocus onChangeText={input=>{
-              const next=input.replace(/^₹/,'').replaceAll(',','');
-              if(/^\d{0,9}(\.\d{0,2})?$/.test(next))setValue(next.startsWith('.')?'0'+next:next);
-            }} style={amountStyle}/>:
-          <Text accessibilityLabel={`Amount, ₹${displayAmount||'0'}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.5} style={amountStyle}>₹{displayAmount||'0'}</Text>}
+    <View style={{flexGrow:1,justifyContent:'space-evenly',gap:14,paddingVertical:8}}>
+    <Card raised style={{padding:10,gap:10,alignItems:'center',borderRadius:24}}>
+      <View onLayout={event=>setAmountWidth(event.nativeEvent.layout.width-96)} style={[s.between,{width:'100%',paddingHorizontal:4}]}>
+        <FadeIn key={kind} offset={6} duration={220} style={{flexShrink:1}}><Label tone={tone}>{kind==='debit'?'Log expense':`Log ${kinds[kind].toLowerCase()}`}{context?` · ${context}`:''}</Label></FadeIn>
+        <T size={12} tone="muted" weight="medium">{dayText}</T>
+      </View>
+      <Animated.View style={{maxWidth:'100%',transform:[{scale:pop}]}}>
+        <Well style={[s.row,{gap:6,paddingHorizontal:24,paddingVertical:10,borderRadius:40,justifyContent:'center'}]}>
+          <Text style={{fontFamily:font.display,fontSize:28,color:accent}}>₹</Text>
+          {Platform.OS==='web'?
+            <TextInput accessibilityLabel="Amount" editable={!editLocked} inputMode="decimal" value={displayAmount}
+              placeholder="0" placeholderTextColor={c.dim} selectTextOnFocus onChangeText={input=>{
+                const next=input.replaceAll(',','');
+                if(/^\d{0,9}(\.\d{0,2})?$/.test(next))setValue(next.startsWith('.')?'0'+next:next);
+              }} style={[amountStyle,{minWidth:60,maxWidth:280}]}/>:
+            <Text accessibilityLabel={`Amount, ₹${displayAmount||'0'}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.5} style={amountStyle}>{displayAmount||'0'}</Text>}
+          <View style={{width:2,height:34,borderRadius:1,backgroundColor:accent,opacity:.8}}/>
+        </Well>
       </Animated.View>
-      {value!==''&&amount!==null&&<T size={13} tone="muted" style={{textAlign:'center',width:'100%',paddingHorizontal:8}}>
-        {amountInWords(amount)}
-      </T>}
-      <TextInput accessibilityLabel="Merchant or subcategory" value={merchant} editable={!editLocked} onChangeText={setMerchant} maxLength={100}
-        placeholder="Merchant or subcategory" placeholderTextColor={c.muted} style={{width:'84%',maxWidth:290,minHeight:38,textAlign:'center',paddingHorizontal:12,borderRadius:20,
-        borderWidth:1,borderColor:c.border,backgroundColor:c.surface,color:c.text,fontFamily:font.regular,fontSize:13}}/>
-      {!!draft&&!entry&&<View style={[s.row,{gap:5,paddingHorizontal:10,paddingVertical:4,borderRadius:14,backgroundColor:c.netFlow+'1F',borderWidth:1,borderColor:c.netFlow+'55'}]}>
-        <Sparkles size={12} color={c.netFlow}/><T size={11} weight="medium" tone="netFlow">Prepared by AI · please review</T>
-      </View>}
-      {!!note&&!entry&&<T size={11} tone="muted" lines={2} style={{textAlign:'center',maxWidth:300}}>Note: {note}</T>}
+      {value!==''&&amount!==null&&<Well style={{maxWidth:'100%',paddingHorizontal:16,paddingVertical:6,borderRadius:20}}>
+        <T size={13} lines={2} style={{color:accent,textAlign:'center'}}>{amountInWords(amount)}</T>
+      </Well>}
+    </Card>
+    <View style={{width:'100%',maxWidth:300,alignSelf:'center',gap:12,alignItems:'center'}}>
+      <Raised kind="vault" style={{width:'100%',padding:4,borderRadius:26}}>
+        <TextInput accessibilityLabel="Merchant or subcategory" value={merchant} editable={!editLocked} onChangeText={setMerchant} maxLength={100}
+          placeholder="Merchant name" placeholderTextColor={c.muted} style={{minHeight:40,textAlign:'center',paddingHorizontal:14,borderRadius:22,
+          borderWidth:1,borderColor:d.well.border,backgroundColor:c.well,boxShadow:d.well.shadow,color:c.text,fontFamily:font.regular,fontSize:14}}/>
+      </Raised>
+      <TextInput accessibilityLabel="Note (optional)" value={note} editable={!editLocked} onChangeText={setNote} maxLength={500}
+        placeholder="Add a note (optional)" placeholderTextColor={c.muted} style={{width:'78%',minHeight:34,textAlign:'center',paddingHorizontal:12,borderRadius:18,
+        borderWidth:1,borderColor:d.wellSm.border,backgroundColor:c.well,boxShadow:d.wellSm.shadow,color:c.text,fontFamily:font.regular,fontSize:12}}/>
+      {!!draft&&!entry&&<Well small style={[s.row,{gap:5,paddingHorizontal:10,paddingVertical:4,borderRadius:14}]}>
+        <Sparkles size={12} color={c.copper}/><T size={11} weight="medium" style={{color:c.copper}}>Prepared by AI · please review</T>
+      </Well>}
       {!!merchant&&!!merchants.length&&<View style={[s.wrap,{justifyContent:'center'}]}>{merchants.map(name=><Chip key={name} label={name} onPress={()=>{if(!editLocked)setMerchant(name);}}/>)}</View>}
     </View>
-    <FadeIn key={selectableKind} offset={14} duration={260} style={{gap:7}}>
-        {(kind==='debit'||kind==='refund')&&<View style={{gap:7}}>
-          <Label>Payment method</Label>
-          <PaymentMethodRow methods={activeMethods} value={method} onChange={chooseMethod} tinted={false}/>
-        </View>}
-        {kind!=='transfer'&&<View style={{gap:7}}><Label>{selectableKind==='credit'?'Credit type':'Category'}</Label><View style={[s.wrap,{gap:5}]}>
-          {(selectableKind==='credit'?ledger.categories.filter(x=>(!x.archived||x.id===entry?.categoryId)&&x.kind==='credit'):activeCategories).map(x=>
-            <Chip key={x.id} label={x.name} icon={categoryIcon(x.name)} color={c[tone]} selected={(kind==='debit'||kind==='credit')&&category===x.id}
-              onPress={()=>{if(!editLocked){if(selectableKind==='credit')setType('credit');setCategory(x.id);}}}/>)}
-          {selectableKind==='credit'&&<Chip label="Refund" icon={RotateCcw} color={c.teal} selected={kind==='refund'} onPress={()=>{if(kind!=='refund')setType('refund');}}/>}
-          {selectableKind==='credit'&&<Chip label="CC Repay" icon={CreditCard} color={c.teal} selected={kind==='settlement'} onPress={()=>setType('settlement')}/>}
-        </View></View>}
-        {kind==='settlement'&&<View style={{gap:7}}>
-          <Label>Credit card</Label>
-          {repayCards.length?<PaymentMethodRow methods={repayCards} label="Credit card to repay" value={repayCard} onChange={id=>{if(!editLocked)setRepayCard(id);}} tinted={false}/>
-            :<T size={12} tone="muted">Add a credit card payment method in Settings.</T>}
-        </View>}
-        {bankShown&&<View style={{gap:7}}><Label>{kind==='transfer'?'From bank':kind==='refund'?'Receiving bank':'Bank A/C'}</Label><View style={s.wrap}>
-          {(kind==='refund'||wasUntracked)&&<Chip label="Outside tracked banks" selected={!bank} onPress={()=>{if(!editLocked)setBank('');}}/>}
-          {available.map(x=><Chip key={x.id} label={x.name} selected={bank===x.id} onPress={()=>{if(!editLocked)setBank(x.id);}}/>)}
-        </View></View>}
-        {kind==='transfer'&&<View style={{gap:7}}><Label>To bank</Label><View style={s.wrap}>
-          {available.filter(x=>x.id!==bank).map(x=><Chip key={x.id} label={x.name} selected={destination===x.id} onPress={()=>{if(!editLocked)setDestination(x.id);}}/>)}
-        </View></View>}
-        {kind==='refund'&&<View style={{gap:7}}>
-          {!linked&&<><Label>Expense category</Label><View style={s.wrap}>{activeCategories.map(x=><Chip key={x.id} label={x.name} icon={categoryIcon(x.name)} color={c.teal}
-            selected={category===x.id} onPress={()=>{if(!editLocked)setCategory(x.id);}}/>)}</View></>}
-          <Button onPress={()=>setShowRefunds(!showRefunds)}>{linked?`Linked to ${linked.merchant||linked.reference}`:'Link original expense'}</Button>
-          {showRefunds&&<ScrollView style={{maxHeight:150}} nestedScrollEnabled contentContainerStyle={{gap:6}}>
-            <Chip label="No linked expense" selected={!refund} onPress={()=>{if(!editLocked){setRefund('');setShowRefunds(false);}}}/>
-            {ledger.entries.filter(x=>x.kind==='debit').map(x=><Chip key={x.id} label={`${x.merchant||x.reference} · ${inr(x.amount)} · ${dateLabel(x.date)}`} selected={x.id===refund} onPress={()=>{if(!editLocked){setRefund(x.id);setShowRefunds(false);}}}/>)}
-          </ScrollView>}
-        </View>}
+    <FadeIn key={selectableKind} offset={14} duration={260} style={{gap:8}}>
+      <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
+        {sections.map(section=>{const opened=drawer===section.key;
+          return <PressScale key={section.key} accessibilityRole="button" accessibilityLabel={`${section.title}: ${section.label}`} accessibilityState={{expanded:opened}}
+            onPress={()=>setDrawer(opened?null:section.key)} scale={.95} style={{flexGrow:1,flexBasis:sections.length>3?'30%':0,minWidth:0}}>
+            <Raised kind={opened?'active':'tactile'} style={[s.row,{gap:4,height:38,paddingHorizontal:10,borderRadius:19,justifyContent:'center'}]}>
+              <section.icon size={14} color={section.color}/>
+              <T size={12} weight="medium" lines={1} style={{color:section.color,flexShrink:1}}>{section.label}</T>
+              {opened?<ChevronUp size={14} color={c.muted}/>:<ChevronDown size={14} color={c.muted}/>}
+            </Raised>
+          </PressScale>;})}
+      </View>
+      {openSection&&<FadeIn key={openSection.key} offset={6} duration={200}><Well style={{padding:10,gap:8,borderRadius:20}}>
+        <Label>{openSection.title}</Label>{openSection.content}
+      </Well></FadeIn>}
     </FadeIn>
     </View>
     <View style={{gap:10,paddingTop:5}}>
-        <View style={{flexDirection:'row',flexWrap:'wrap',gap:6,justifyContent:'space-between'}}>
+        <View style={{flexDirection:'row',flexWrap:'wrap',gap:8,justifyContent:'space-between'}}>
           {keys.map(k=><Pressable key={k} disabled={editLocked} accessibilityRole="button" accessibilityLabel={k==='⌫'?'Backspace':k==='.'?'Decimal point':k} onPress={()=>key(k)}
-            style={({pressed})=>({width:'32%',minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:12,borderWidth:1,borderColor:c.border,backgroundColor:pressed?c.copper+'38':k==='⌫'||k==='.'?c.raised:c.surface})}>
-            {k==='⌫'?<Delete size={18} color={c.muted}/>:<T size={17} weight="mono">{k}</T>}
+            style={({pressed})=>({width:'31.6%',minHeight:54,alignItems:'center',justifyContent:'center',borderRadius:14,borderWidth:1,
+              borderColor:d.tactile.border,backgroundColor:c.raised,boxShadow:pressed?d.wellSm.shadow:d.tactile.shadow,transform:[{translateY:pressed?1:0}]})}>
+            {({pressed})=><>
+              {!pressed&&<LinearGradient pointerEvents="none" colors={d.tactile.colors} start={{x:0,y:0}} end={{x:1,y:1}} style={{position:'absolute',left:0,right:0,top:0,bottom:0,borderRadius:13}}/>}
+              {k==='⌫'?<Delete size={22} color={c.text}/>:<T size={24} weight="mono">{k}</T>}
+            </>}
           </Pressable>)}
         </View>
       {error&&<Notice>{error}</Notice>}

@@ -2,11 +2,11 @@ import React,{useEffect,useRef,useState} from 'react';
 import {Image,Platform,Pressable,ScrollView,StyleSheet,View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {LinearGradient} from 'expo-linear-gradient';
-import {Delete,Fingerprint,LockKeyhole,ScanFace,ShieldCheck} from 'lucide-react-native';
+import {Delete,Fingerprint,Lock,LockKeyhole,ScanFace,ShieldCheck} from 'lucide-react-native';
 import {errorText} from './client';
 import {keypadFeedback} from './EntryEditor';
 import {biometricAvailable,type LedgerSession} from './session';
-import {Busy,Button,Card,Field,IconTile,Notice,T,s,useGreeting,useTheme} from './ui';
+import {Busy,Button,Card,Field,Notice,Raised,T,Well,depth,logo,s,useGreeting,useTheme} from './ui';
 
 export function PinPad({label,detail,submit,identity=false,onBiometric}:{label:string;detail:string;submit:(pin:string)=>Promise<void>;identity?:boolean;onBiometric?:()=>void}) {
   const c=useTheme();
@@ -26,21 +26,29 @@ export function PinPad({label,detail,submit,identity=false,onBiometric}:{label:s
   }
   const BioIcon=Platform.OS==='ios'?ScanFace:Fingerprint;
   const bioLabel=Platform.OS==='ios'?'Face ID':'Biometrics';
-  return <View style={{width:'100%',alignItems:'center',gap:identity?36:17}}>
+  const d=depth(c);
+  return <View style={{width:'100%',alignItems:'center',gap:identity?30:17}}>
     <View style={{gap:9,alignItems:'center'}}>
-      {identity&&<IconTile icon={LockKeyhole} color={c.accent} size={56}/>}
-      <T size={24} weight="display" style={{textAlign:'center'}}>{label}</T><T size={14} tone="muted" style={{textAlign:'center'}}>{detail}</T>
-      <View accessibilityLabel={`${digits.length} of four digits entered`} style={{flexDirection:'row',gap:16,paddingTop:9}}>
-        {[0,1,2,3].map(i=><View key={i} style={{width:14,height:14,borderRadius:7,borderWidth:1,borderColor:i<digits.length?c.accent:c.edge,backgroundColor:i<digits.length?c.accent:c.raised}}/>)}
-      </View>
+      {identity&&<Raised kind="tactile" style={{width:84,height:84,borderRadius:22,padding:4,marginBottom:8}}>
+        <Image source={logo} accessible={false} style={{width:74,height:74,borderRadius:18}}/>
+      </Raised>}
+      <T size={24} weight="display" style={{textAlign:'center',letterSpacing:-.4}}>{label}</T><T size={13} tone="muted" style={{textAlign:'center'}}>{detail}</T>
+      <Well accessibilityLabel={`${digits.length} of four digits entered`} style={{flexDirection:'row',gap:16,paddingHorizontal:20,paddingVertical:13,borderRadius:30,marginTop:9}}>
+        {[0,1,2,3].map(i=>i<digits.length?<View key={i} style={{width:14,height:14,borderRadius:7,backgroundColor:c.accent}}/>
+          :<Raised key={i} kind="tactile" style={{width:14,height:14,borderRadius:7}}/>)}
+      </Well>
       {!!error&&<Notice>{error}</Notice>}
     </View>
-    <View style={{width:'100%',maxWidth:identity?300:280,flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',rowGap:identity?14:15}}>
-      {['1','2','3','4','5','6','7','8','9','bio','0','⌫'].map(k=>k==='bio'&&!onBiometric?<View key={k} style={{width:'29%'}}/>:
+    <View style={{width:'100%',maxWidth:identity?330:290,flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',rowGap:12}}>
+      {['1','2','3','4','5','6','7','8','9','bio','0','⌫'].map(k=>k==='bio'&&!onBiometric?<View key={k} style={{width:'31%'}}/>:
         <Pressable key={k} accessibilityRole="button" accessibilityLabel={k==='⌫'?'Backspace':k==='bio'?bioLabel:k}
           disabled={busy} onPress={k==='bio'?onBiometric:()=>void append(k)}
-          style={({pressed})=>({width:'29%',height:identity?78:64,borderRadius:45,alignItems:'center',justifyContent:'center',backgroundColor:pressed?c.copper+'35':k==='bio'?c.raised:identity?c.raised+'DA':c.surface,borderWidth:1,borderColor:k==='bio'?c.accent+'60':identity?c.edge:c.border})}>
-          {k==='bio'?<BioIcon size={23} color={c.accent}/>:k==='⌫'?<Delete size={21} color={c.muted}/>:<T size={identity?29:22} weight="display">{k}</T>}
+          style={({pressed})=>({width:'31%',height:identity?60:54,borderRadius:18,alignItems:'center',justifyContent:'center',borderWidth:1,
+            borderColor:d.tactile.border,backgroundColor:c.raised,boxShadow:pressed?d.wellSm.shadow:d.tactile.shadow,transform:[{translateY:pressed?1:0}]})}>
+          {({pressed})=><>
+            {!pressed&&<LinearGradient pointerEvents="none" colors={d.tactile.colors} start={{x:0,y:0}} end={{x:1,y:1}} style={[StyleSheet.absoluteFill,{borderRadius:17}]}/>}
+            {k==='bio'?<BioIcon size={23} color={c.accent}/>:k==='⌫'?<Delete size={21} color={c.muted}/>:<T size={identity?20:18} weight="mono">{k}</T>}
+          </>}
         </Pressable>)}
     </View>
   </View>;
@@ -104,8 +112,12 @@ export function Auth({session,reset,setReset}:{session:LedgerSession;reset:boole
   const hello=`${useGreeting()}, Jateen`;
   if(session.stage==='lock'||session.stage==='setup'&&!offer) {
     return <View style={{flex:1,backgroundColor:c.bg}}>
-      <LinearGradient pointerEvents="none" colors={[c.copper+'26',c.raised,c.bg]} locations={[0,.34,.9]} style={StyleSheet.absoluteFill}/>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow:1,alignItems:'center',justifyContent:'space-between',paddingTop:36,paddingHorizontal:22,paddingBottom:inset.bottom+14,gap:26}}>
+      <LinearGradient pointerEvents="none" colors={[c.raised,c.bg]} locations={[0,.6]} style={StyleSheet.absoluteFill}/>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow:1,alignItems:'center',justifyContent:'space-between',paddingTop:16,paddingHorizontal:22,paddingBottom:inset.bottom+14,gap:22}}>
+        <View style={[s.between,{width:'100%',maxWidth:390}]}>
+          <T size={11} tone="muted" weight="bold" style={{letterSpacing:1.2,textTransform:'uppercase'}}>Jateen’s Ledger</T>
+          <Well small style={[s.row,{gap:5,paddingHorizontal:11,paddingVertical:4,borderRadius:20}]}><Lock size={12} color={c.teal}/><T size={12} weight="medium" tone="teal">Secured</T></Well>
+        </View>
         <View style={{flex:1,width:'100%',maxWidth:390,justifyContent:'center',alignItems:'center',gap:18}}>
         <PinPad identity label={locked?hello:first?'Confirm your PIN':'Create an app PIN'}
           detail={locked?(unlockWithBio?`Enter your PIN or use ${Platform.OS==='ios'?'Face ID':'biometrics'}`:'Enter your four-digit PIN'):first?'Enter the same four digits again.':'Choose four digits to unlock this phone.'}
@@ -114,6 +126,7 @@ export function Auth({session,reset,setReset}:{session:LedgerSession;reset:boole
         {error&&<Notice>{error}</Notice>}
         </View>
         <View style={{alignItems:'center',gap:5}}>
+          {unlockWithBio&&<Button kind="ghost" onPress={()=>void unlockFace()}>{`Unlock with ${Platform.OS==='ios'?'Face ID':'biometrics'}`}</Button>}
           {locked&&<Button kind="ghost" onPress={()=>{setReset(true);session.wipe();}}>Forgot PIN?</Button>}
           <View style={[s.row,{gap:6}]}><ShieldCheck size={14} color={c.teal}/><T size={11} tone="muted">PIN encrypted on this device</T></View>
         </View>
@@ -121,9 +134,9 @@ export function Auth({session,reset,setReset}:{session:LedgerSession;reset:boole
     </View>;
   }
   return <ScrollView keyboardShouldPersistTaps="handled" style={{flex:1,backgroundColor:c.bg}} contentContainerStyle={{flexGrow:1,alignItems:'center',justifyContent:'center',padding:22}}>
-    <Card style={{width:'100%',maxWidth:440,padding:Platform.OS==='web'?28:20,gap:17}}>
+    <Card raised style={{width:'100%',maxWidth:440,padding:Platform.OS==='web'?28:20,gap:17,borderRadius:24}}>
       <View style={{alignItems:'center',gap:9}}>
-        <Image source={require('../assets/rupee.png')} accessible={false} style={{width:58,height:58,borderRadius:17}}/>
+        <Raised kind="tactile" style={{width:72,height:72,borderRadius:20,padding:4}}><Image source={logo} accessible={false} style={{width:62,height:62,borderRadius:16}}/></Raised>
         <T size={24} weight="display" style={{textAlign:'center'}}>{hello}</T>
       </View>
       {session.stage==='initial'&&(session.bootError?<Notice onRetry={()=>void session.boot()}>{session.bootError}</Notice>:<Busy/>)}

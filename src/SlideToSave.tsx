@@ -1,23 +1,23 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {AccessibilityInfo,Animated,Easing,PanResponder,Platform,View,type ViewProps,type ViewStyle} from 'react-native';
 import {LinearGradient} from 'expo-linear-gradient';
-import {ChevronsRight} from 'lucide-react-native';
+import {IndianRupee} from 'lucide-react-native';
 import Svg,{Path} from 'react-native-svg';
 import {inr,type Kind} from '../shared/ledger';
-import {T,dark,useTheme} from './ui';
+import {T,depth,useTheme} from './ui';
 
 const inset=5;
 const thumbSize=54;
 const threshold=.7;
 type PointerEvent=Parameters<NonNullable<ViewProps['onPointerMove']>>[0];
 const stars=[
-  {at:.06,y:9,size:13,color:'#FFB596'},
-  {at:.17,y:26,size:10,color:'#6FD7D2'},
-  {at:.29,y:6,size:15,color:'#FBBF24'},
-  {at:.46,y:24,size:12,color:'#FFB596'},
-  {at:.62,y:10,size:11,color:'#6FD7D2'},
-  {at:.76,y:25,size:14,color:'#FBBF24'},
-  {at:.89,y:7,size:12,color:'#FFB596'},
+  {at:.06,y:9,size:13,color:'#D97E4A'},
+  {at:.17,y:26,size:10,color:'#34D399'},
+  {at:.29,y:6,size:15,color:'#E2E8F0'},
+  {at:.46,y:24,size:12,color:'#D97E4A'},
+  {at:.62,y:10,size:11,color:'#34D399'},
+  {at:.76,y:25,size:14,color:'#E2E8F0'},
+  {at:.89,y:7,size:12,color:'#D97E4A'},
 ];
 
 export function SlideToSave({amount,kind,disabled,busy,retry,editing,onDrag,onSave}:{
@@ -25,7 +25,8 @@ export function SlideToSave({amount,kind,disabled,busy,retry,editing,onDrag,onSa
   onDrag:(dragging:boolean)=>void;onSave:()=>Promise<void>;
 }) {
   const c=useTheme();
-  const tint=kind==='credit'||kind==='refund'?dark.teal:kind==='transfer'||kind==='settlement'?dark.accent:dark.coral;
+  const tint=kind==='credit'||kind==='refund'?c.teal:kind==='transfer'||kind==='settlement'?c.accent:c.copper;
+  const d=depth(c);
   const [motion]=useState(()=>new Animated.Value(0));
   const [sparkle]=useState(()=>new Animated.Value(0));
   const [width,setWidth]=useState(0);
@@ -133,7 +134,7 @@ export function SlideToSave({amount,kind,disabled,busy,retry,editing,onDrag,onSa
       if(!repeat)activate();
     },
   }:pan.panHandlers;
-  const label=busy||finishing?'Saving…':retry?'Slide to retry':!amount?'Enter amount':editing?`Save changes · ${inr(amount)}`:`Save ${inr(amount)}`;
+  const label=busy||finishing?'Saving…':retry?'Slide to retry':!amount?'Enter amount':editing?`Swipe to save · ${inr(amount)}`:`Swipe to log ${inr(amount)}`;
   const maxTravel=Math.max(1,width-2*(inset+1)-thumbSize);
   const labelOpacity=motion.interpolate({inputRange:[0,maxTravel*.67,maxTravel],outputRange:[1,0,0],extrapolate:'clamp'});
   const webThumbStyle=Platform.OS==='web'?{touchAction:'none',userSelect:'none',cursor:disabled?'default':dragging?'grabbing':'grab'} as unknown as ViewStyle:undefined;
@@ -142,10 +143,10 @@ export function SlideToSave({amount,kind,disabled,busy,retry,editing,onDrag,onSa
     const next=event.nativeEvent.layout.width;
     travel.current=Math.max(0,next-2*(inset+1)-thumbSize);
     setWidth(next);
-  }} style={{height:thumbSize+2*(inset+1),borderRadius:36,backgroundColor:c.surface,borderWidth:1,borderColor:tint+'75',overflow:'hidden',alignItems:'center',justifyContent:'center'}}>
+  }} style={{height:thumbSize+2*(inset+1),borderRadius:36,backgroundColor:c.well,borderWidth:1,borderColor:d.well.border,boxShadow:d.well.shadow,overflow:'hidden',alignItems:'center',justifyContent:'center'}}>
     <Animated.View pointerEvents="none" style={{position:'absolute',left:inset,top:inset,height:thumbSize,
       width:Animated.add(motion,thumbSize),borderRadius:thumbSize/2,overflow:'hidden'}}>
-      <LinearGradient colors={[tint+'19',tint+'53',tint+'B8']} start={{x:0,y:.5}} end={{x:1,y:.5}}
+      <LinearGradient colors={[tint+'10',tint+'38',tint+'80']} start={{x:0,y:.5}} end={{x:1,y:.5}}
         style={{position:'absolute',width:Math.max(thumbSize,width-2*inset),height:thumbSize,left:0,top:0}}/>
       {stars.map((star,index)=>{
         const peak=.15+(index%4)*.18;
@@ -168,10 +169,9 @@ export function SlideToSave({amount,kind,disabled,busy,retry,editing,onDrag,onSa
       onAccessibilityAction={event=>{if(event.nativeEvent.actionName==='activate')activate();}}
       onAccessibilityTap={activate}
       style={[{position:'absolute',left:inset,top:inset,width:thumbSize,height:thumbSize,borderRadius:thumbSize/2,
-        backgroundColor:tint,opacity:disabled&&!busy ? .66 : 1,transform:[{translateX:motion}],
-        shadowColor:tint,shadowOpacity:.42,shadowRadius:6,shadowOffset:{width:0,height:2}},webThumbStyle]}>
-      <LinearGradient pointerEvents="none" colors={['#FFFFFF44','#FFFFFF00']} style={{flex:1,borderRadius:thumbSize/2,alignItems:'center',justifyContent:'center'}}>
-        <ChevronsRight size={28} color={c.ink}/>
+        opacity:disabled&&!busy ? .6 : 1,transform:[{translateX:motion}],boxShadow:d.fab.shadow},webThumbStyle]}>
+      <LinearGradient pointerEvents="none" colors={d.fab.colors} start={{x:0,y:0}} end={{x:1,y:1}} style={{flex:1,borderRadius:thumbSize/2,alignItems:'center',justifyContent:'center'}}>
+        <IndianRupee size={24} color={c.ink} strokeWidth={2.4}/>
       </LinearGradient>
     </Animated.View>
   </View>;

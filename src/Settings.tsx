@@ -6,7 +6,10 @@ import {PinPad} from './Auth';
 import {ApiError,errorText} from './client';
 import {biometricAvailable,faceIdRequiresNativeBuild,type LedgerSession} from './session';
 import {playSound} from './sounds';
-import {Button,Card,Chip,DateField,Field,FullScreen,IconButton,Label,Notice,Segments,Sheet,T,s,useTheme} from './ui';
+import {Avatar,Button,Card,Chip,DateField,Field,FullScreen,IconButton,Label,Notice,Segments,Sheet,T,Well,depth,s,useTheme} from './ui';
+import * as ImagePicker from 'expo-image-picker';
+import {ImageManipulator,SaveFormat} from 'expo-image-manipulator';
+import * as FileSystem from 'expo-file-system/legacy';
 
 type Dialog='relock'|'default'|'categories'|'methods'|'accounts'|'password'|'codes'|'export'|'signout'|'pin'|'siri'|null;
 const relockTimes=[{value:0,label:'Immediately'},{value:30,label:'After 30 seconds'},{value:60,label:'After 1 minute'},{value:300,label:'After 5 minutes'},{value:-1,label:'Manual only'}];
@@ -14,9 +17,10 @@ const categoryGroups=[{label:'Spending',kind:'debit'},{label:'Income',kind:'cred
 function Setting({title,detail,onPress,toggle,disabled=false}:{title:string;detail:string;onPress:()=>void;toggle?:boolean;disabled?:boolean}){
   const c=useTheme();
   return <Pressable accessibilityRole={toggle===undefined?'button':'switch'} accessibilityState={{disabled,...(toggle===undefined?{}:{checked:toggle})}} accessibilityLabel={title}
-    onPress={onPress} disabled={disabled} style={({pressed})=>[s.between,{paddingHorizontal:15,paddingVertical:11,minHeight:59,backgroundColor:pressed?c.raised:'transparent',opacity:disabled?.65:1,borderBottomWidth:1,borderBottomColor:c.border}]}>
+    onPress={onPress} disabled={disabled} style={({pressed})=>[s.between,{paddingHorizontal:16,paddingVertical:12,minHeight:62,backgroundColor:pressed?c.raised+'99':'transparent',opacity:disabled?.65:1,borderBottomWidth:1,borderBottomColor:depth(c).card.border}]}>
     <View style={{flex:1,gap:3}}><T weight="medium" size={14}>{title}</T><T size={12} tone="muted">{detail}</T></View>
-    {toggle===undefined?<ChevronRight size={16} color={c.dim}/>:<View pointerEvents="none"><Switch accessible={false} value={toggle} trackColor={{true:c.copper,false:c.edge}}/></View>}
+    {toggle===undefined?<Well small style={{width:30,height:30,borderRadius:15,alignItems:'center',justifyContent:'center'}}><ChevronRight size={15} color={c.muted}/></Well>
+      :<View pointerEvents="none"><Switch accessible={false} value={toggle} trackColor={{true:c.copper,false:c.edge}} thumbColor={toggle?'#F8FAFC':undefined} ios_backgroundColor={c.edge}/></View>}
   </Pressable>;
 }
 export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger:Ledger;onExport:(filters:Filters)=>Promise<void>}){
@@ -65,7 +69,7 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
     setBusy(true);setError('');setMessage('');
     try{await work();if(note)setMessage(note);if(close)setDialog(null);}catch(error){setError(errorText(error));}finally{setBusy(false);}
   }
-  const section=(title:string,content:React.ReactNode)=><View style={{gap:8}}><Label>{title}</Label><Card style={{overflow:'hidden'}}>{content}</Card></View>;
+  const section=(title:string,content:React.ReactNode)=><View style={{gap:10}}><Label>{title}</Label><Card style={{overflow:'hidden'}}>{content}</Card></View>;
   const choices:Record<Exclude<Dialog,null>,string>={relock:'Automatic relock',default:'Default bank',categories:'Categories',methods:'Payment methods',accounts:'Bank accounts',password:'Change password',codes:'Recovery codes',export:'Export ledger',signout:'Sign out',pin:'Change app PIN',siri:'Siri Quick Add'};
   type Row=Category|Method|Account;
   const list:Row[]=dialog==='categories'?ledger.categories:dialog==='accounts'?ledger.accounts:ledger.methods;
@@ -93,7 +97,7 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
     const typeLabel=!('kind' in row)?(row.suffix?`Bank account ••${row.suffix}`:'Bank account')
       :row.kind==='debit'?'Spending':row.kind==='credit'?'Income':isDebitCardName(row.name)?'Debit card'
       :row.kind==='card'?('card' in row&&row.card?'Credit card · limit set':'Credit card'):row.kind==='bank'?'Bank':'Cash';
-    return <View key={row.id} style={[s.between,{gap:4,paddingVertical:5,borderBottomWidth:1,borderBottomColor:c.border}]}>
+    return <View key={row.id} style={[s.between,{gap:4,paddingVertical:6,borderBottomWidth:1,borderBottomColor:depth(c).card.border}]}>
       <View style={{flex:1,gap:3}}><T size={13} weight="bold">{row.name}</T><T size={11} tone="muted">{typeLabel}{row.archived?' · Archived':''}</T></View>
       {!row.archived&&<>
         <IconButton icon={ArrowUp} label={'Move '+row.name+' up'} onPress={()=>move(row,previous,-1)} disabled={busy||!previous} quiet/>
@@ -152,8 +156,8 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
           setCurrent('');setPassword('');if(result.codes)setCodes(result.codes);
         },dialog==='password'?'Password updated. Other sessions were signed out.':undefined)}>{dialog==='password'?'Update password':'Generate recovery codes'}</Button>
       </>}
-      {!!codes.length&&<><T size={13} tone="muted">Save these codes now. Each can reset your password once.</T><Card style={{padding:15,gap:8}}>
-        {codes.map(code=><T key={code} weight="mono">{code}</T>)}</Card><Button onPress={()=>open(null)}>Done</Button></>}
+      {!!codes.length&&<><T size={13} tone="muted">Save these codes now. Each can reset your password once.</T><Well style={{padding:15,gap:8}}>
+        {codes.map(code=><T key={code} weight="mono">{code}</T>)}</Well><Button onPress={()=>open(null)}>Done</Button></>}
       {dialog==='siri'&&<>
         <T size={13} tone="muted">Apple Shortcuts can log expenses, income, transfers, refunds and card repayments. For bank entries, use the account name or a unique abbreviation. Keep your key private.</T>
         <T size={13} tone="muted">For plain-text Shortcuts, use the /v1/siri/expense-text URL and send the expense text as the File request body.</T>
@@ -189,9 +193,39 @@ export function Settings({session,ledger,onExport}:{session:LedgerSession;ledger
       {!isOrderDialog&&error&&<Notice>{error}</Notice>}
       {message&&<T tone="teal" size={13}>{message}</T>}
   </>;
+  /** Lets Jateen pick a photo, crops it square, shrinks it and keeps it in the app's own folder on this phone. */
+  async function choosePhoto(){
+    const result=await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],allowsEditing:true,aspect:[1,1],quality:1});
+    if(result.canceled||!result.assets[0])return;
+    if(!FileSystem.documentDirectory)throw new Error('Saving a photo is unavailable on this device.');
+    const context=ImageManipulator.manipulate(result.assets[0].uri);
+    context.resize({width:320,height:320});
+    const image=await (await context.renderAsync()).saveAsync({format:SaveFormat.JPEG,compress:.8});
+    const target=`${FileSystem.documentDirectory}profile-photo-${Date.now()}.jpg`;
+    await FileSystem.copyAsync({from:image.uri,to:target});
+    const previous=session.settings.photo;
+    await session.updateSettings({photo:target});
+    if(previous)await FileSystem.deleteAsync(previous,{idempotent:true}).catch(()=>{});
+  }
+  async function removePhoto(){
+    const previous=session.settings.photo;
+    await session.updateSettings({photo:undefined});
+    if(previous)await FileSystem.deleteAsync(previous,{idempotent:true}).catch(()=>{});
+  }
   return <View style={{gap:17}}>
     {!dialog&&error&&<Notice>{error}</Notice>}
     {!dialog&&message&&<T tone="teal" size={13}>{message}</T>}
+    {native&&section('Profile',<>
+      <Pressable accessibilityRole="button" accessibilityLabel="Change profile photo" disabled={busy} onPress={()=>void run(choosePhoto,'Profile photo updated.')}
+        style={({pressed})=>[s.between,{paddingHorizontal:16,paddingVertical:12,minHeight:72,backgroundColor:pressed?c.raised+'99':'transparent',borderBottomWidth:session.settings.photo?1:0,borderBottomColor:depth(c).card.border}]}>
+        <View style={[s.row,{gap:12,flex:1}]}>
+          <Avatar size={48}/>
+          <View style={{flex:1,gap:3}}><T weight="medium" size={14}>Profile photo</T><T size={12} tone="muted">Choose a photo from your library · kept on this iPhone</T></View>
+        </View>
+        <Well small style={{width:30,height:30,borderRadius:15,alignItems:'center',justifyContent:'center'}}><ChevronRight size={15} color={c.muted}/></Well>
+      </Pressable>
+      {!!session.settings.photo&&<Setting title="Remove photo" detail="Go back to the default picture" disabled={busy} onPress={()=>void run(removePhoto,'Profile photo removed.')}/>}
+    </>)}
     {section('Appearance',<View style={{padding:10,flexDirection:'row'}}>
       <Segments items={[{key:'dark',label:'Dark'},{key:'light',label:'Light'},{key:'system',label:'System'}]} value={session.settings.theme}
         onChange={theme=>void run(()=>session.updateSettings({theme}))}/>
