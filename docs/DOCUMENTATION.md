@@ -173,8 +173,8 @@ jateen-ledgerbook/
 | `GET /v1/reports` | Bearer | Returns filtered summary metrics and account balances. |
 | `GET /v1/entries` | Bearer | Returns paginated (`offset` + 50) filtered transaction rows, summary, and `next` cursor. |
 | `GET /v1/export` | Bearer | Streams the ledger as CSV (`Content-Type: text/csv`). |
-| `POST /v1/entries` | Bearer (Tx) | Idempotent entry creation via `writeEntry` and `requests` table. |
-| `PATCH /v1/entries/:id` | Bearer (Tx) | Updates entry fields with optimistic concurrency (`version`). |
+| `POST /v1/entries` | Bearer (Tx) | Idempotent entry creation via `writeEntry` and `requests` table. Optional `reference` (6–22 letters and digits) is the bank's own transaction number, shown on the receipt. Without it, a 12-digit number in the note after `UPI ref`, `UTR` or `RRN` is used, then a generated `RL-` code. Returns 409 if a sent `reference` is already in the ledger. |
+| `PATCH /v1/entries/:id` | Bearer (Tx) | Updates entry fields with optimistic concurrency (`version`). Keeps the current reference unless a new `reference` is sent. |
 | `DELETE /v1/entries/:id` | Bearer (Tx) | Soft-deletes entry (`deleted = now()`); rejects if referenced by an active refund. |
 | `PATCH /v1/entry-notes/:id` | Bearer (Tx) | Updates entry `note` (max 500 chars) with optimistic concurrency (`version`). |
 | `POST` / `PATCH /v1/accounts` | Bearer (Tx) | Creates or updates an account via `writeAccount` (`PATCH /v1/accounts/:id`). |
