@@ -286,7 +286,7 @@ export function handler(db:Database,{demo=false,ai={}}:{demo?:boolean;ai?:AiConf
             const hash=digest(JSON.stringify(Object.keys(body).filter(key=>key!=='requestId').sort().map(key=>[key,body[key]])));
             const {rows:[saved]}=await tx.query('SELECT payload_hash,result FROM requests WHERE owner=$1 AND id=$2',[owner,body.requestId]);
             if(saved){check(saved.payload_hash===hash,'A different entry already used this request ID.',409);return saved.result;}
-            const entry=await writeEntry(tx,owner,entryInput(body,await loadLedger(tx,owner)));
+            const entry=await writeEntry(tx,owner,entryInput(body,await loadLedger(tx,owner)),undefined,body.reference);
             await tx.query('INSERT INTO requests(owner,id,payload_hash,result) VALUES($1,$2,$3,$4)',[owner,body.requestId,hash,JSON.stringify(entry)]);
             return entry;
           }
@@ -294,7 +294,7 @@ export function handler(db:Database,{demo=false,ai={}}:{demo?:boolean;ai?:AiConf
             id(action);
             const previous=await receipt(tx,owner,action);
             check(previous.version===body.version,'This entry changed on another device. Reload it to continue.',409);
-            if(method==='PATCH') return writeEntry(tx,owner,entryInput(body,await loadLedger(tx,owner),previous),previous);
+            if(method==='PATCH') return writeEntry(tx,owner,entryInput(body,await loadLedger(tx,owner),previous),previous,body.reference);
             check(!(await tx.query('SELECT id FROM entries WHERE owner=$1 AND refund_id=$2 AND deleted IS NULL',[owner,action])).rows.length,'Remove linked refunds before deleting this purchase.',409);
             await tx.query('UPDATE entries SET deleted=now(),version=version+1 WHERE owner=$1 AND id=$2',[owner,action]);
             return {ok:true};

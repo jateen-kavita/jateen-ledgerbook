@@ -110,15 +110,43 @@ export function entryInput(body:Record<string,unknown>,ledger:Ledger,previous?:E
     categoryId:category?.id??null,methodId:method?.id??null,refundId:original?.id??null,
     merchant:text(body.merchant??'',100),note:text(body.note??'',500)};
 }
-export async function writeEntry(tx:Query, owner:string, input:EntryInput, previous?:Entry) {
+/** A transaction number sent by Muse: the 12-digit UPI reference, or a bank's IMPS/NEFT/RTGS one (up to 22 characters). */
+export function bankReference(value:unknown):string|undefined {
+  if(value===undefined||value===null||value==='')return undefined;
+  const clean=(typeof value==='number'&&Number.isSafeInteger(value)?String(value):typeof value==='string'?value:'').replace(/\s+/g,'').toUpperCase();
+  check(/^(?=.*\d)[A-Z0-9]{6,22}$/.test(clean),'Send the transaction reference as 6 to 22 letters and digits.');
+  return clean;
+}
+/** The UPI number in a note such as "UPI ref 672217835731", when exactly one is there. */
+export function noteReference(note:string):string|undefined {
+  const found=new Set(Array.from(note.matchAll(/\b(?:UPI|UTR|RRN)\b[\s:#.-]*(?:(?:transaction|txn|ref(?:erence)?|id|no|number)\b[\s:#.-]*)*(\d{12})(?!\d)/gi),match=>match[1]));
+  return found.size===1?[...found][0]:undefined;
+}
+/** Whether a live entry already has this reference. A deleted entry gives its number up so the payment can be logged again. */
+async function referenceTaken(tx:Query,owner:string,reference:string,entryId?:string) {
+  const {rows:[row]}=await tx.query<{owner:string;id:string;deleted:boolean}>('SELECT owner,id,deleted IS NOT NULL AS deleted FROM entries WHERE reference=$1',[reference]);
+  if(!row||(row.owner===owner&&row.id===entryId))return false;
+  if(row.owner!==owner||!row.deleted)return true;
+  await tx.query('UPDATE entries SET reference=$3 WHERE owner=$1 AND id=$2',[owner,row.id,`${reference}-DELETED-${randomBytes(4).toString('hex').toUpperCase()}`]);
+  return false;
+}
+/**
+ * `sent` is the bank's own transaction number. Without one, a new entry uses the UPI number in its note,
+ * then a generated RL- code. An edit keeps the reference it has unless a new one is sent.
+ */
+export async function writeEntry(tx:Query, owner:string, input:EntryInput, previous?:Entry, sent?:unknown) {
+  const explicit=previous&&sent===previous.reference?undefined:bankReference(sent);
+  check(!explicit||!await referenceTaken(tx,owner,explicit,previous?.id),`Transaction ${explicit} is already in the ledger.`,409);
   const values=[owner,previous?.id??randomUUID(),input.kind,input.amount,input.date,input.accountId,input.destinationId,
     input.categoryId,input.methodId,input.merchant,input.note,input.refundId];
   if(previous) {
     await tx.query(`UPDATE entries SET kind=$3,amount=$4,date=$5,account_id=$6,destination_id=$7,category_id=$8,method_id=$9,
-      merchant=$10,note=$11,refund_id=$12,version=version+1,updated=now() WHERE owner=$1 AND id=$2`,values);
+      merchant=$10,note=$11,refund_id=$12,reference=$13,version=version+1,updated=now() WHERE owner=$1 AND id=$2`,[...values,explicit??previous.reference]);
   } else {
+    const noted=explicit?undefined:noteReference(input.note);
+    const reference=explicit??(noted&&!await referenceTaken(tx,owner,noted)?noted:'RL-'+randomBytes(6).toString('hex').toUpperCase());
     await tx.query(`INSERT INTO entries(owner,id,kind,amount,date,account_id,destination_id,category_id,method_id,merchant,note,refund_id,reference,created)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,clock_timestamp())`,[...values,'RL-'+randomBytes(6).toString('hex').toUpperCase()]);
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,clock_timestamp())`,[...values,reference]);
   }
   return receipt(tx,owner,values[1] as string);
 }
