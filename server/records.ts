@@ -16,7 +16,10 @@ export function text(value:unknown,max:number,min=0) {
   return value.trim();
 }
 const accountFields = 'id,name,suffix,opening::float8,opened::text,archived,version';
-const entryFields = `id,reference,version,kind,amount::float8,date::text,created::text,
+// `created` goes out as ISO 8601: the iPhone's JavaScript engine cannot read Postgres's own text format,
+// which left the time off every receipt in the installed app.
+const entryFields = `id,reference,version,kind,amount::float8,date::text,
+  to_char(created AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created,
   account_id AS "accountId",destination_id AS "destinationId",category_id AS "categoryId",method_id AS "methodId",
   merchant,note,refund_id AS "refundId"`;
 /**

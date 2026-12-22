@@ -42,6 +42,9 @@ test('an entry added by Muse shows the bank’s transaction number',async()=>{
     // The number Muse already writes in the note is enough; typed entries still get a generated code.
     const noted=await add({note:'RuPay CC UPI ref 672217835731, VPA ****5548@unitype'});
     assert.equal(noted.reference,'672217835731');
+    // The iPhone app only reads the time from a full ISO timestamp.
+    assert.match(noted.created,/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.ok(Math.abs(Date.now()-Date.parse(noted.created))<60_000);
     assert.match((await add({})).reference,/^RL-[0-9A-F]{12}$/);
     // Mentioning a used number in another note never blocks the save.
     assert.match((await add({note:'UPI ref 672217835731'})).reference,/^RL-/);
