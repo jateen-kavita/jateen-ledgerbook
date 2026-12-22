@@ -2,7 +2,7 @@ import {randomUUID,randomBytes} from 'node:crypto';
 import {accountBalance,cardActivity,colors,filterEntries,isCreditCardMethod,maxPaise,summarize,transactionRows,validDate,today,type EntryInput,type Filters} from '../shared/ledger';
 import type {Database,Query} from './db';
 import {askLedger,draftEntry,type AiConfig} from './ai';
-import {digest,session,throttle,verifyPassword,hashPassword,createPrivateUser} from './security';
+import {digest,session,throttle,verifyPassword,hashPassword,createPrivateUser,extractApiKey,authenticateApiKey} from './security';
 import {check,csv,entryInput,hasAccountOrdering,id,loadLedger,receipt,RequestError,text,writeAccount,writeEntry} from './records';
 import {changeSiriKey,logSiriExpense,siriKey} from './siri';
 
@@ -37,7 +37,17 @@ export function handler(db:Database,{demo=false,ai={}}:{demo?:boolean;ai?:AiConf
     const [resource,action]=path.split('/');
     const method=req.method;
     try {
-      if(resource==='health' && method==='GET') {await db.query('SELECT 1');return json({status:'ok',demo});}
+      if(resource==='health' && method==='GET') {
+        await db.query('SELECT 1');
+        // Report the latest applied migration, like Daymark's health endpoint.
+        // A database that has not run migrations yet reports no migration.
+        let migration:string|null=null;
+        try {
+          const {rows}=await db.query<{name:string}>('SELECT name FROM migrations ORDER BY applied DESC, name DESC LIMIT 1');
+          migration=rows[0]?.name??null;
+        } catch { migration=null; }
+        return json({status:'ok',demo,migration});
+      }
       if(method==='POST'&&(path==='siri/expense'||path==='siri/expense-text')) {
         const plain=path==='siri/expense-text';
         const input=plain?{spoken:await req.text()}:await bodyFor(req);
@@ -88,27 +98,49 @@ export function handler(db:Database,{demo=false,ai={}}:{demo?:boolean;ai?:AiConf
           }));
         }
       }
-      const token=req.headers.get('authorization')?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
-      check(token,'Sign in to continue.',401);
-      const {rows:[auth]}=await db.query(`SELECT s.owner,s.id,u.username FROM sessions s JOIN users u ON u.id=s.owner
-        WHERE s.access_hash=$1 AND s.access_until>now() AND u.active`,[digest(token)]);
-      check(auth,'Your session has expired.',401);
-      const owner=auth.owner as string;
-      if(path==='siri/key'&&!auth.username.startsWith('preview-')) {
-        if(method==='GET')return json(await siriKey(db,owner));
-        if(method==='POST'){
-          check(typeof body.enabled==='boolean','Choose whether to enable the Shortcut.');
-          check(!await throttle(db,'verify-password:'+owner,10),'Too many attempts. Try again in 15 minutes.',429);
-          return json(await db.transaction(async tx=>{
-            const {rows:[user]}=await tx.query('SELECT password_hash FROM users WHERE id=$1 FOR UPDATE',[owner]);
-            const current=typeof body.current==='string'&&body.current.length<=128?body.current:'';
-            check(await verifyPassword(current,user?.password_hash),'Current password is incorrect.',403);
-            return changeSiriKey(tx,owner,body.enabled===true);
-          }));
+      // An API key authenticates the ledger, reports, entries and export reads
+      // and the entries, accounts and preferences writes below. It cannot use
+      // the session-only routes (Siri key, password / recovery codes,
+      // sign-out, AI draft/ask), which check `viaApiKey`.
+      const apiKey=extractApiKey(req);
+      let owner:string;
+      let sessionId:string|null=null;
+      let sessionUsername:string|null=null;
+      let viaApiKey=false;
+      if(apiKey) {
+        const keyAuth=await authenticateApiKey(db,req);
+        if(!keyAuth) {
+          check(!await throttle(db,'api-key:'+requestIp(req),40),'Too many attempts. Try again in 15 minutes.',429);
+          check(false,'This API key is invalid or revoked.',401);
+        }
+        owner=keyAuth.owner; viaApiKey=true;
+      } else {
+        const token=req.headers.get('authorization')?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
+        check(token,'Sign in to continue.',401);
+        const {rows:[auth]}=await db.query(`SELECT s.owner,s.id,u.username FROM sessions s JOIN users u ON u.id=s.owner
+          WHERE s.access_hash=$1 AND s.access_until>now() AND u.active`,[digest(token)]);
+        check(auth,'Your session has expired.',401);
+        owner=auth.owner as string; sessionId=auth.id as string; sessionUsername=auth.username as string;
+      }
+      if(path==='siri/key') {
+        check(!viaApiKey,'Sign in to continue.',401);
+        if(sessionUsername && !sessionUsername.startsWith('preview-')) {
+          if(method==='GET')return json(await siriKey(db,owner));
+          if(method==='POST'){
+            check(typeof body.enabled==='boolean','Choose whether to enable the Shortcut.');
+            check(!await throttle(db,'verify-password:'+owner,10),'Too many attempts. Try again in 15 minutes.',429);
+            return json(await db.transaction(async tx=>{
+              const {rows:[user]}=await tx.query('SELECT password_hash FROM users WHERE id=$1 FOR UPDATE',[owner]);
+              const current=typeof body.current==='string'&&body.current.length<=128?body.current:'';
+              check(await verifyPassword(current,user?.password_hash),'Current password is incorrect.',403);
+              return changeSiriKey(tx,owner,body.enabled===true);
+            }));
+          }
         }
       }
       if(resource==='auth' && method==='POST') {
-        if(action==='sign-out'){await db.query('DELETE FROM sessions WHERE owner=$1 AND id=$2',[owner,auth.id]);return json({ok:true});}
+        check(!viaApiKey,'Sign in to continue.',401);
+        if(action==='sign-out'){await db.query('DELETE FROM sessions WHERE owner=$1 AND id=$2',[owner,sessionId]);return json({ok:true});}
         const limited=await throttle(db,'verify-password:'+owner,10);
         check(!limited,'Too many attempts. Try again in 15 minutes.',429);
         return json(await db.transaction(async tx=>{
@@ -116,7 +148,7 @@ export function handler(db:Database,{demo=false,ai={}}:{demo?:boolean;ai?:AiConf
           check(await verifyPassword(typeof body.current==='string'&&body.current.length<=128?body.current:'',user?.password_hash),'Current password is incorrect.',403);
           if(action==='password') {
             await tx.query('UPDATE users SET password_hash=$2 WHERE id=$1',[owner,await hashPassword(password(body.password))]);
-            await tx.query('DELETE FROM sessions WHERE owner=$1 AND id<>$2',[owner,auth.id]);
+            await tx.query('DELETE FROM sessions WHERE owner=$1 AND id<>$2',[owner,sessionId]);
             return {ok:true};
           }
           check(action==='codes','Unknown action.',404);
@@ -127,11 +159,15 @@ export function handler(db:Database,{demo=false,ai={}}:{demo?:boolean;ai?:AiConf
         }));
       }
       if(resource==='ai' && action==='draft' && method==='POST') {
+        // API keys cannot use the AI endpoints, which spend the Gemini key.
+        check(!viaApiKey,'Sign in to continue.',401);
         // Up to 60 AI drafts per 15 minutes per account keeps the Gemini key from being overused.
         check(!await throttle(db,'ai:'+owner,60),'Too many AI requests. Try again in a few minutes.',429);
         return json(await draftEntry(ai,await loadLedger(db,owner),body));
       }
       if(resource==='ai' && action==='ask' && method==='POST') {
+        // API keys cannot use the AI endpoints, which spend the Gemini key.
+        check(!viaApiKey,'Sign in to continue.',401);
         check(!await throttle(db,'ai:'+owner,60),'Too many AI requests. Try again in a few minutes.',429);
         return json(await askLedger(ai,await loadLedger(db,owner),body));
       }
