@@ -133,23 +133,40 @@ async function referenceTaken(tx:Query,owner:string,reference:string,entryId?:st
   await tx.query('UPDATE entries SET reference=$3 WHERE owner=$1 AND id=$2',[owner,row.id,`${reference}-DELETED-${randomBytes(4).toString('hex').toUpperCase()}`]);
   return false;
 }
+/** The payment time Muse read from the bank email, in India time on the entry's date: "13:05" or "1:05 PM". */
+export function paymentTime(value:unknown,date:string,now=new Date()):string|undefined {
+  if(value===undefined||value===null||value==='')return undefined;
+  const match=typeof value==='string'?/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?$/i.exec(value.trim()):null;
+  const half=match?.[4]?.toLowerCase();
+  let hour=Number(match?.[1]);
+  const valid=match&&Number(match[2])<60&&Number(match[3]??0)<60&&(half?hour>=1&&hour<=12:hour<24);
+  check(valid,'Send the payment time as HH:MM, for example 13:05.');
+  if(half)hour=hour%12+(half==='pm'?12:0);
+  const paid=new Date(`${date}T${String(hour).padStart(2,'0')}:${match[2]}:${match[3]??'00'}+05:30`);
+  // Allow a few minutes for clocks that differ.
+  check(paid.getTime()<=now.getTime()+5*60_000,'The payment time cannot be in the future.');
+  return paid.toISOString();
+}
 /**
  * `sent` is the bank's own transaction number. Without one, a new entry uses the UPI number in its note,
- * then a generated RL- code. An edit keeps the reference it has unless a new one is sent.
+ * then a generated RL- code. `time` is when the payment happened; without it a new entry gets the time it was
+ * added. An edit keeps the reference and time it has unless new ones are sent.
  */
-export async function writeEntry(tx:Query, owner:string, input:EntryInput, previous?:Entry, sent?:unknown) {
+export async function writeEntry(tx:Query, owner:string, input:EntryInput, previous?:Entry, sent?:unknown, time?:unknown) {
+  const paidAt=paymentTime(time,input.date)??null;
   const explicit=previous&&sent===previous.reference?undefined:bankReference(sent);
   check(!explicit||!await referenceTaken(tx,owner,explicit,previous?.id),`Transaction ${explicit} is already in the ledger.`,409);
   const values=[owner,previous?.id??randomUUID(),input.kind,input.amount,input.date,input.accountId,input.destinationId,
     input.categoryId,input.methodId,input.merchant,input.note,input.refundId];
   if(previous) {
     await tx.query(`UPDATE entries SET kind=$3,amount=$4,date=$5,account_id=$6,destination_id=$7,category_id=$8,method_id=$9,
-      merchant=$10,note=$11,refund_id=$12,reference=$13,version=version+1,updated=now() WHERE owner=$1 AND id=$2`,[...values,explicit??previous.reference]);
+      merchant=$10,note=$11,refund_id=$12,reference=$13,created=COALESCE($14::timestamptz,created),
+      version=version+1,updated=now() WHERE owner=$1 AND id=$2`,[...values,explicit??previous.reference,paidAt]);
   } else {
     const noted=explicit?undefined:noteReference(input.note);
     const reference=explicit??(noted&&!await referenceTaken(tx,owner,noted)?noted:'RL-'+randomBytes(6).toString('hex').toUpperCase());
     await tx.query(`INSERT INTO entries(owner,id,kind,amount,date,account_id,destination_id,category_id,method_id,merchant,note,refund_id,reference,created)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,clock_timestamp())`,[...values,reference]);
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,COALESCE($14::timestamptz,clock_timestamp()))`,[...values,reference,paidAt]);
   }
   return receipt(tx,owner,values[1] as string);
 }
